@@ -161,24 +161,6 @@ W_GetParentElement = 3
 W_GetFirstChildElement = 4
 W_GetNextSiblingElement = 6
 
-# IUIAutomationTextPattern
-TP_get_DocumentRange = 7
-TP_GetSelection = 5
-
-# IUIAutomationTextRange
-TR_Clone = 3
-TR_CompareEndpoints = 5
-TR_MoveEndpointByRange = 15
-TR_Select = 16
-
-# IUIAutomationTextRangeArray
-TRA_get_Length = 3
-TRA_GetElement = 4
-
-# IUIAutomationTextRange 的端点
-EP_START = 0
-EP_END = 1
-
 PID_IS_READONLY = 30046
 CT_EDIT = 50004
 CT_DOCUMENT = 50030
@@ -502,123 +484,61 @@ def _send_ctrl_end():
 
 
 # ---------------------------------------------------------------- 插入点移到末尾
-def _text_pattern(e):
-    out = c_void_p()
-    hr = _vcall(e.ptr, E_GetCurrentPattern, HRESULT, [c_int, POINTER(c_void_p)],
-                PATTERN_TEXT, byref(out))
-    return out.value if _ok(hr) and out.value else None
-
-
-def _document_range(pattern):
-    out = c_void_p()
-    hr = _vcall(pattern, TP_get_DocumentRange, HRESULT, [POINTER(c_void_p)], byref(out))
-    return out.value if _ok(hr) and out.value else None
-
-
-def _caret_at_end(pattern, doc_range):
-    """当前选区是不是「空范围且停在文末」。
-
-    返回 True / False / None：None 表示读不到选区（空输入框），无法判断，
-    调用方应当按「未知」处理，不要当成失败。
-
-    必须同时比起点和终点：只比终点的话，「整篇被选中」也会满足（起点 0、终点=文末），
-    那种状态下语音上屏会把全文替换掉。
-    """
-    arr = c_void_p()
-    hr = _vcall(pattern, TP_GetSelection, HRESULT, [POINTER(c_void_p)], byref(arr))
-    if not _ok(hr) or not arr.value:
-        return None
-    try:
-        n = c_int(0)
-        _vcall(arr.value, TRA_get_Length, HRESULT, [POINTER(c_int)], byref(n))
-        if n.value <= 0:
-            return None
-        r = c_void_p()
-        hr = _vcall(arr.value, TRA_GetElement, HRESULT, [c_int, POINTER(c_void_p)], 0, byref(r))
-        if not _ok(hr) or not r.value:
-            return False
-        try:
-            at_end = False
-            for ep in (EP_START, EP_END):
-                cp = c_int(-1)
-                hr = _vcall(r.value, TR_CompareEndpoints, HRESULT,
-                            [c_int, c_void_p, c_int, POINTER(c_int)],
-                            ep, doc_range, EP_END, byref(cp))
-                if not _ok(hr) or cp.value != 0:
-                    return False
-                at_end = True
-            return at_end
-        finally:
-            _release(r.value)
-    finally:
-        _release(arr.value)
-
-
 def _caret_to_end(e):
-    """把插入点移到文末。返回 (ok, 说明)。
+    """把插入点移到文末：注入一次原生的 Ctrl+End。返回 (ok, 说明)。
 
-    TextPattern 优先：纯接口调用，不注入按键，不受输入法干扰。
-    失败才退回 Ctrl+End（注入给前台窗口的，不是给本程序的）。
+    不再用 TextPattern 改选区。2026-12-03 在 WorkBuddy 上实测：空输入框
+    （contenteditable 只挂着占位符）里程序化 Select 之后，焦点报告为真、
+    光标却不画出来，鼠标划过才出现，紧接着的语音也没有落点 —— 选区只写进了
+    辅助功能层，没有真正落到 DOM 上。原生按键由编辑器自己处理，选区一定
+    落进 DOM，输入法也认这个位置。
     """
-    pattern = _text_pattern(e)
-    if not pattern:
-        _send_ctrl_end()
-        return True, "无 TextPattern，已注入 Ctrl+End"
-    doc = None
-    clone = None
+    _send_ctrl_end()
+    return True, "已注入 Ctrl+End"
+
+
+# ---------------------------------------------------------------- 置入后盯焦点
+def _trace_focus(ptr, tag, ms=3000):
+    """置入成功后盯一会儿：焦点还在不在目标上。
+
+    WorkBuddy 的空输入框会「光标闪一下就没了」——系统在那一刻回报的
+    HasKeyboardFocus 是真，过几百毫秒焦点却跑到页面上。只有事后回看
+    才知道是多久之后、被谁抢走的，所以这里留痕而不是加延时等待。
+    """
     try:
-        doc = _document_range(pattern)
-        if not doc:
-            _send_ctrl_end()
-            return True, "取不到 DocumentRange，已注入 Ctrl+End"
-
-        out = c_void_p()
-        hr = _vcall(doc, TR_Clone, HRESULT, [POINTER(c_void_p)], byref(out))
-        clone = out.value if _ok(hr) and out.value else None
-        if not clone:
-            _send_ctrl_end()
-            return True, "Clone 失败，已注入 Ctrl+End"
-
-        # 把克隆范围的起点挪到文档末尾 -> 得到一个停在文末的空范围
-        _vcall(clone, TR_MoveEndpointByRange, HRESULT,
-               [c_int, c_void_p, c_int], EP_START, doc, EP_END)
-        cp = c_int(-1)
-        hr = _vcall(clone, TR_CompareEndpoints, HRESULT,
-                    [c_int, c_void_p, c_int, POINTER(c_int)],
-                    EP_START, clone, EP_END, byref(cp))
-        if not _ok(hr) or cp.value != 0:
-            # 不是空范围就绝不 Select：否则会把整篇文字选中，
-            # 接下来语音上屏可能直接把全文替换掉。
-            return False, "范围不是空范围（cp=%d），已放弃" % cp.value
-
-        hr = _vcall(clone, TR_Select, HRESULT, [])
-        if not _ok(hr):
-            _send_ctrl_end()
-            return True, "Select 失败(0x%08X)，已注入 Ctrl+End" % _hr_hex(hr)
-
-        # Chromium 把选区同步到渲染层有几十毫秒延迟，立刻读会读到旧状态。
-        # 这里只等结果、不改变结论：最多 200ms，通常第一轮就为真。
-        # 空输入框（没有选区）时读不到范围，返回 None —— 那是「无法确认」，不是失败。
-        at_end = False
-        unknown = False
-        for _ in range(10):
-            v = _caret_at_end(pattern, doc)
-            if v is True:
-                at_end = True
-                break
-            if v is None:
-                unknown = True
-                break
-            time.sleep(0.02)
-        if unknown:
-            return True, "TextPattern 就位（空输入框，无法确认）"
-        return True, "TextPattern 就位（文末确认=%s）" % at_end
+        t0 = time.time()
+        while (time.time() - t0) * 1000 < ms:
+            time.sleep(0.1)
+            autom = _automation()
+            f = _focused_element(autom)
+            same = False
+            if f:
+                out = wintypes.BOOL(0)
+                hr = _vcall(autom, UIA_CompareElements, HRESULT,
+                            [c_void_p, c_void_p, POINTER(wintypes.BOOL)],
+                            ptr, f, byref(out))
+                same = _ok(hr) and bool(out.value)
+            if same:
+                _release(f)
+                continue
+            desc = "焦点丢了"
+            if f:
+                other = Elem(f)
+                desc += "，现在是 %s 名称=%r pid=%d" % (_ctype_name(other.ctype),
+                                                      other.name[:20], other.pid)
+                _release(f)
+            _log("%s +%dms %s" % (tag, (time.time() - t0) * 1000, desc))
+            return False
+        _log("%s %.0f 秒内焦点稳定" % (tag, ms / 1000.0))
+        return True
     finally:
-        if clone:
-            _release(clone)
-        if doc:
-            _release(doc)
-        _release(pattern)
+        _release(ptr)
+
+
+def _trace_focus_async(target, tag):
+    """在后台盯，不拖慢置入本身（置入后用户随时可能再按一次）。"""
+    _vcall(target.ptr, 1, ctypes.c_ulong, [])      # 给追踪线程多持一份引用
+    threading.Thread(target=_trace_focus, args=(target.ptr, tag), daemon=True).start()
 
 
 # ---------------------------------------------------------------- 对外接口
@@ -729,6 +649,8 @@ def focus_input():
                 return False, "点击后焦点仍未进入"
 
         ok, why = _caret_to_end(target)
+        if ok:
+            _trace_focus_async(target, "置入")
         return True, "%s（%s · %s · 面积 %d）" % (
             why, _ctype_name(target.ctype), target.name[:20], target.area)
     finally:
