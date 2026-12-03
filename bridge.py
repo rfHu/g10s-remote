@@ -8,6 +8,9 @@
 静音键（0xAD）是特例：真正的静音发生在 HID 驱动层，比键盘钩子更低，拦不住；
 只能在它生效后用 Core Audio 把状态设回去（蓝牙设备还要等一个 AVRCP 往返）。
 
+麦克风键（0xCF）先确认光标在不在输入框里：在就照常录音；不在就只把光标放进去，
+本次不录音（等用户看见光标再按一次），详情见 uia_focus.py。
+
 Raw Input 只注册 Consumer Control（0x0C/0x01），不碰键盘页和鼠标页。
 
 用法：
@@ -29,6 +32,14 @@ import time
 from ctypes import wintypes
 
 import custom_mode
+
+try:
+    import uia_focus
+except Exception as _e:            # 模块缺失或被安全软件拦下：功能降级为「直接录音」
+    uia_focus = None
+    _UIA_IMPORT_ERR = repr(_e)
+else:
+    _UIA_IMPORT_ERR = ""
 
 u32 = ctypes.WinDLL("user32", use_last_error=True)
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -786,6 +797,68 @@ class Voice:
 
 VOICE = Voice()
 
+# ---------------- 麦克风键：先看光标在哪，再决定录音还是只放光标 ----------------
+# 为什么必须开线程：麦克风键走 Raw Input，处理代码在主线程，而主线程要随时能回应
+# 低级钩子的回调（回调超过 300ms 会被系统静默摘钩，整个键盘从此失灵）。
+# UIA 是跨进程调用，几十到几百毫秒，就地做等于把钩子拖死。
+_FOCUS_BUSY = threading.Event()     # 判定/置入进行中
+_FOCUS_CANCEL = threading.Event()   # 「按住说话」时手已松开，别再开始录音
+
+
+def focus_busy():
+    return _FOCUS_BUSY.is_set()
+
+
+def voice_start():
+    """麦克风键「开始说话」的唯一入口：先确认光标在输入框里。
+
+    光标已经在框里 → 直接注入 Ctrl+Win 开始录音（和原来一样）。
+    不在框里       → 只把光标放进去，本次不录音；用户再按一次才说话。
+    系统答不出     → 当成「在」，直接录音（宁可多说一句，也别在系统卡壳时吞话）。
+    """
+    if _FOCUS_BUSY.is_set():
+        # 上一次判定还没结束。这一下丢弃：一次按 = 一个动作，
+        # 最坏是少做一件事（再按一次即可），不会出现「以为没录、其实在录」。
+        log("麦克风键：上一次判定还在进行，本次忽略")
+        return
+    if uia_focus is None:
+        VOICE.press()
+        return
+    _FOCUS_BUSY.set()
+    _FOCUS_CANCEL.clear()
+    threading.Thread(target=_focus_worker, name="voice-focus", daemon=True).start()
+
+
+def _focus_worker():
+    try:
+        t0 = time.time()
+        try:
+            state, why = uia_focus.check_focus()
+        except Exception as e:
+            log("[focus] 判定出错 %r，按「直接录音」处理" % (e,))
+            state, why = uia_focus.FocusState.UNKNOWN, "判定异常"
+        log("[focus] 判定 %s（%s）%.0f ms" % (state, why, (time.time() - t0) * 1000))
+        if state != uia_focus.FocusState.OUT:
+            _start_recording()
+            return
+        try:
+            ok, why = uia_focus.focus_input()
+        except Exception as e:
+            ok, why = False, repr(e)
+        log("[focus] 置入 %s（%s）%.0f ms"
+            % ("成功" if ok else "失败", why, (time.time() - t0) * 1000))
+        # 本次不录音，等用户看见光标再按一次。
+    finally:
+        _FOCUS_BUSY.clear()
+
+
+def _start_recording():
+    if _FOCUS_CANCEL.is_set():
+        log("麦克风键：判定期间已经松手，不开始录音")
+        return
+    VOICE.press()
+
+
 # ---------------- 自定义模式的「保持按下」 ----------------
 # 与语音键同一类“第一阶段”状态：同一源键再按一次松开，别的键只用于松开、本身不执行。
 # 松开必须严格反序（主键先松、修饰键后松），且 Win/右修饰键要带 EXTENDEDKEY。
@@ -1350,17 +1423,19 @@ def on_raw_input(lparam):
             return
     if usage == USAGE_VOICE:
         if CFG.voice:
-            if CFG.voice_mode == "toggle":
-                # 这支遥控器不会报告松手（按下后 100ms 就归零，之后静默），
-                # 所以只能用两次按键划定起止：第一次开始，第二次结束。
-                if VOICE.held:
-                    VOICE.release("再次按下")
-                else:
-                    VOICE.press()
+            # 这支遥控器不会报告松手（按下后 100ms 就归零，之后静默），
+            # 所以两种模式都靠两次按键划定起止：第一次开始，第二次结束。
+            # 「开始」这一侧不再直接注入，先让 voice_start 确认光标在输入框里。
+            if VOICE.held:
+                VOICE.release("再次按下")
             else:
-                VOICE.press()
+                voice_start()
     elif usage == 0:
         if CFG.voice_mode == "hold":
+            if focus_busy():
+                # 判定还没做完手就松了：告诉那边别开始录音，
+                # 否则会把 Ctrl+Win 按下去没人松，键盘一直处于快捷键状态。
+                _FOCUS_CANCEL.set()
             VOICE.release()
     elif usage == USAGE_MUTE:
         # 语音进行中：这个键只用来结束语音，不切换模式。
@@ -2134,6 +2209,13 @@ def main():
 
     # 静音键的处理放到后台线程：主线程必须随时能立刻响应钩子回调
     threading.Thread(target=work_loop, name="mute-worker", daemon=True).start()
+
+    # 麦克风键的焦点判定：日志接到同一个文件，失败原因才能查
+    if uia_focus is not None:
+        uia_focus.set_logger(log)
+        log("麦克风键：已接入焦点判定（不在输入框时先放光标，不录音）")
+    else:
+        log("警告：焦点判定模块不可用（%s），麦克风键按原样直接录音" % _UIA_IMPORT_ERR)
 
     hook = None
     if any(KEY_ACTIONS_BY_MODE.values()) or INTERCEPT_ONLY:
