@@ -9,6 +9,10 @@ dist/
 *.bmp
 app-preview*.png
 
+# ---------- 探测输出 ----------
+# tools/probe_uia.py 每次运行都会覆写这个文件
+probe_uia_out.txt
+
 # ---------- 运行日志 ----------
 # bridge.log 每次启动都追加，且包含用户按键流水，不适合入库
 *.log
