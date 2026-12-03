@@ -84,6 +84,8 @@
                        width:3px; background:#24A15A; }
   .info-card h3 { margin:0 0 8px; font-size:15px; }
   .info-card p { margin:0; color:#38414a; font-size:13px; line-height:1.7; }
+  .info-card ol { margin:0; padding-left:20px; color:#38414a; font-size:13px; line-height:1.7; }
+  .info-card li { margin:4px 0; }
 
   /* ---- 连线图 ---- */
   .stage {
@@ -361,7 +363,13 @@
     </div>
     <div class="info-card">
       <h3>关于语音输入</h3>
-      <p>语音输入依赖<b>微信输入法</b>（或任意带语音输入功能的输入法）实现：麦克风键按下即开始录音，程序会把它映射成<b>按住说话</b>的快捷键。在能识别输入框的应用里（如 Edge、WorkBuddy、记事本），程序还会在你说话的同时把<b>光标置入输入框</b>，松手后文字直接落进去；像微信这类不对外暴露控件信息的应用做不到这点，识别结果会放进剪贴板，按 <kbd>Ctrl+V</kbd> 贴上即可。没装语音输入法时，麦克风键不会有语音输入效果。</p>
+      <p>语音输入依赖<b>微信输入法</b>（或任意带语音输入功能的输入法）：</p>
+      <ol>
+        <li>按一下<b>麦克风键</b>即开始录音，映射成输入法要求的<b>按住说话</b>快捷键；再按一下结束</li>
+        <li><b>大部分窗口</b>按下时会把光标<b>直接置入输入框</b>，松手后文字就落在框里</li>
+        <li>少数应用（如微信）不提供控件信息，无法置入光标：照常录音，结果进剪贴板，按 <kbd>Ctrl+V</kbd> 贴上即可</li>
+      </ol>
+      <p style="margin-top:8px">没装语音输入法时，麦克风键不会有语音输入效果。</p>
     </div>
   </section>
 
@@ -402,7 +410,7 @@
       <div class="side right"><div class="card off" data-key="back" data-kind="off" data-pos="16.5" style="top:16.5%"><div class="r1"><span class="k">飞鼠开关</span><span class="v">—</span></div><div class="d">开启陀螺仪控制鼠标；开启后 OK 键变鼠标左键</div></div>
 <div class="card on" data-key="ring" data-kind="on" data-pos="27.5" style="top:27.5%"><div class="r1"><span class="k">方向环 / OK</span><span class="v">方向键 / Alt+Tab</span></div><div class="d">走光标；中间 OK 切窗口</div></div>
 <div class="card on" data-key="lamp" data-kind="on" data-pos="41.0" style="top:41.0%"><div class="r1"><span class="k">灯泡</span><span class="v">回车</span></div><div class="d">发送消息</div></div>
-<div class="card on" data-key="mic" data-kind="on" data-pos="54.0" style="top:54.0%"><div class="r1"><span class="k">麦克风</span><span class="v">Ctrl+Win</span></div><div class="d">语音输入，按一下开始、再按一下结束</div></div>
+<div class="card on" data-key="mic" data-kind="on" data-pos="54.0" style="top:54.0%"><div class="r1"><span class="k">麦克风</span><span class="v">Ctrl+Win</span></div><div class="d">语音输入；大部分窗口点击时会把光标直接置入输入框</div></div>
 <div class="card off" data-key="volpair" data-kind="off" data-pos="51.5" style="top:51.5%"><div class="r1"><span class="k">VOL + / −</span><span class="v">—</span></div><div class="d">音量加减</div></div>
 <div class="card on" data-key="mute" data-kind="on" data-pos="65.0" style="top:65.0%"><div class="r1"><span class="k">静音</span><span class="v">—</span></div><div class="d">切换模式，不动音量</div></div></div>
       <svg class="wires" aria-hidden="true"></svg>
@@ -448,7 +456,7 @@
 <div class="card on" data-key="updown" data-kind="on" data-pos="21.0" style="top:21.0%"><div class="r1"><span class="k">上 / 下</span><span class="v">滚轮</span></div><div class="d">滚动页面，比翻页更顺</div></div>
 <div class="card on" data-key="ring" data-kind="on" data-pos="27.5" style="top:27.5%"><div class="r1"><span class="k">OK</span><span class="v">Alt+Tab</span></div><div class="d">切窗口（飞鼠关时）</div></div>
 <div class="card on" data-key="lamp" data-kind="on" data-pos="41.0" style="top:41.0%"><div class="r1"><span class="k">灯泡</span><span class="v">回车</span></div><div class="d">确认输入框里的内容</div></div>
-<div class="card on" data-key="mic" data-kind="on" data-pos="54.0" style="top:54.0%"><div class="r1"><span class="k">麦克风</span><span class="v">Ctrl+Win</span></div><div class="d">语音输入</div></div>
+<div class="card on" data-key="mic" data-kind="on" data-pos="54.0" style="top:54.0%"><div class="r1"><span class="k">麦克风</span><span class="v">Ctrl+Win</span></div><div class="d">语音输入；大部分窗口点击时会把光标直接置入输入框</div></div>
 <div class="card off" data-key="volpair" data-kind="off" data-pos="51.5" style="top:51.5%"><div class="r1"><span class="k">VOL + / −</span><span class="v">—</span></div><div class="d">音量加减</div></div>
 <div class="card on" data-key="mute" data-kind="on" data-pos="65.0" style="top:65.0%"><div class="r1"><span class="k">静音</span><span class="v">—</span></div><div class="d">切换模式，不动音量</div></div></div>
       <svg class="wires" aria-hidden="true"></svg>
@@ -534,12 +542,9 @@
   <section id="p6">
     <div class="changelog">
       <p class="lead">按版本倒序记录每次更新，完整历史见仓库的 CHANGELOG.md。</p>
-      <div class="ver-block"><div class="ver-head"><span class="ver-tag">v0.0.5-pre</span><span class="ver-date">2026-12-03</span></div><ul><li><strong>麦克风键按下立刻开始录音，同时后台把光标放进输入框</strong>。光标本来就在框里时什么都不做；不在时在你说话这几秒内（约 0.4 秒）把光标送进去，松手时字就落在框里。按完就能开口，不丢字</li>
-<li><strong>修「光标和语音状态闪一下就消失」</strong>：录音期间移动光标不再注入任何按键。微信输入法会截获程序注入的 <code>Ctrl+End</code>、换成它自己的标记重新发出来，程序认不出是自己发的，误判为「用户按了别的键」而把语音结束掉。改成把 <code>End</code> 直接投递给窗口的渲染层：这条消息不走系统输入队列，键盘钩子和输入法都看不到；而录音时 <code>Ctrl</code> 本来就是按着的，所以它等价于 <code>Ctrl+End</code>，光标照样落在文末</li>
-<li>不再有「这一次不录音」的中间状态：找不到输入框、或应用不提供控件信息（如微信）时照常录音，识别结果由微信输入法放进剪贴板并自行提示，按 <code>Ctrl+V</code> 补上即可</li>
-<li><strong>支持没有 <code>role</code> 的 contenteditable 编辑框</strong>（很多网页的回复框、在线编辑器都属这类）：这类框在辅助功能里是「可聚焦的容器」，不是标准输入框，之前会漏掉</li>
-<li>判定「窗口里有没有网页正文」的比例从 80% 降到 25%：之前同一个浏览器窗口大一点小一点就会在两个分支之间翻，翻错时会把光标送进地址栏</li>
-<li>说明页版本日志支持 <code>-pre</code> 预发布号</li></ul></div>
+      <div class="ver-block"><div class="ver-head"><span class="ver-tag">v0.0.5-pre</span><span class="ver-date">2026-12-03</span></div><ul><li><strong>麦克风键按下即录音，同时把光标置入输入框</strong>：大多数应用里（Edge、WorkBuddy、记事本、网页回复框等），按完就能开口，松手后文字直接落在框里，不再丢字</li>
+<li>少数应用（如微信）不对外暴露输入框控件信息，无法置入光标：照常录音，识别结果由输入法放进剪贴板，按 <code>Ctrl+V</code> 贴上即可</li>
+<li>支持更多输入场景：网页里没有 role 的 contenteditable 编辑框、Win11 记事本的编辑区都能置入光标</li></ul></div>
 <div class="ver-block"><div class="ver-head"><span class="ver-tag">v0.0.4</span><span class="ver-date">2026-11-24</span></div><ul><li>新增「自定义模式」：<strong>默认关闭</strong>，需用户在说明页主动开启；除静音键和音量键外，可给程序能识别的遥控按键设置自己的键盘快捷键</li>
 <li>新增可切换开关：静音键与托盘左键单击是否允许切进自定义模式；关闭后右键菜单里的「自定义模式」置灰不可点，但仍可直接从菜单开启该功能</li>
 <li>说明页新增「自定义按键」页签：可把遥控按键映射到键盘组合、鼠标按键或滚轮（含修饰键），点按钮捕获或下拉点选，修改后自动保存，已映射的按键右侧可点 × 去掉映射；配置保存在 <code>%APPDATA%\G10S-Remote\config.json</code></li>

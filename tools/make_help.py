@@ -129,7 +129,7 @@ DIALOG_RIGHT = [
     ("back", "飞鼠开关", "—", "开启陀螺仪控制鼠标；开启后 OK 键变鼠标左键", "off"),
     ("ring", "方向环 / OK", "方向键 / Alt+Tab", "走光标；中间 OK 切窗口", "on"),
     ("lamp", "灯泡", "回车", "发送消息", "on"),
-    ("mic", "麦克风", "Ctrl+Win", "语音输入，按一下开始、再按一下结束", "on"),
+    ("mic", "麦克风", "Ctrl+Win", "语音输入；大部分窗口点击时会把光标直接置入输入框", "on"),
     ("volpair", "VOL + / −", "—", "音量加减", "off"),
     ("mute", "静音", "—", "切换模式，不动音量", "on"),
 ]
@@ -146,7 +146,7 @@ WATCH_RIGHT = [
     ("updown", "上 / 下", "滚轮", "滚动页面，比翻页更顺", "on"),
     ("ring", "OK", "Alt+Tab", "切窗口（飞鼠关时）", "on"),
     ("lamp", "灯泡", "回车", "确认输入框里的内容", "on"),
-    ("mic", "麦克风", "Ctrl+Win", "语音输入", "on"),
+    ("mic", "麦克风", "Ctrl+Win", "语音输入；大部分窗口点击时会把光标直接置入输入框", "on"),
     ("volpair", "VOL + / −", "—", "音量加减", "off"),
     ("mute", "静音", "—", "切换模式，不动音量", "on"),
 ]
@@ -339,6 +339,8 @@ TPL = """<!DOCTYPE html>
                        width:3px; background:#24A15A; }
   .info-card h3 { margin:0 0 8px; font-size:15px; }
   .info-card p { margin:0; color:#38414a; font-size:13px; line-height:1.7; }
+  .info-card ol { margin:0; padding-left:20px; color:#38414a; font-size:13px; line-height:1.7; }
+  .info-card li { margin:4px 0; }
 
   /* ---- 连线图 ---- */
   .stage {
@@ -616,7 +618,13 @@ TPL = """<!DOCTYPE html>
     </div>
     <div class="info-card">
       <h3>关于语音输入</h3>
-      <p>语音输入依赖<b>微信输入法</b>（或任意带语音输入功能的输入法）实现：麦克风键按下即开始录音，程序会把它映射成<b>按住说话</b>的快捷键。在能识别输入框的应用里（如 Edge、WorkBuddy、记事本），程序还会在你说话的同时把<b>光标置入输入框</b>，松手后文字直接落进去；像微信这类不对外暴露控件信息的应用做不到这点，识别结果会放进剪贴板，按 <kbd>Ctrl+V</kbd> 贴上即可。没装语音输入法时，麦克风键不会有语音输入效果。</p>
+      <p>语音输入依赖<b>微信输入法</b>（或任意带语音输入功能的输入法）：</p>
+      <ol>
+        <li>按一下<b>麦克风键</b>即开始录音，映射成输入法要求的<b>按住说话</b>快捷键；再按一下结束</li>
+        <li><b>大部分窗口</b>按下时会把光标<b>直接置入输入框</b>，松手后文字就落在框里</li>
+        <li>少数应用（如微信）不提供控件信息，无法置入光标：照常录音，结果进剪贴板，按 <kbd>Ctrl+V</kbd> 贴上即可</li>
+      </ol>
+      <p style="margin-top:8px">没装语音输入法时，麦克风键不会有语音输入效果。</p>
     </div>
   </section>
 
