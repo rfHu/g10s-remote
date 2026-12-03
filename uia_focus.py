@@ -531,19 +531,79 @@ def _range_empty(rng):
     return _ok(hr) and cp.value == 0
 
 
-def _caret_to_end(e):
+# ---------------------------------------------------------------- 投递 End 给渲染窗口
+VK_ENDK = 0x23
+SC_ENDK = 0x4F
+WM_KEYDOWNK = 0x0100
+WM_KEYUPK = 0x0101
+
+u32.EnumChildWindows.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.LPARAM]
+u32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+u32.PostMessageW.restype = wintypes.BOOL
+u32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+u32.GetAsyncKeyState.restype = ctypes.c_short
+
+
+def _ctrl_is_down():
+    """Ctrl 此刻是不是真按着（录音时是，语音键就是注入 Ctrl+Win 并保持）。"""
+    return bool(u32.GetAsyncKeyState(0x11) & 0x8000)
+
+
+def _render_widget(hwnd):
+    """前台窗口里 Chromium 的渲染子窗口（Electron / Chrome / Edge 都有）。"""
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, _):
+        buf = ctypes.create_unicode_buffer(128)
+        u32.GetClassNameW(h, buf, 128)
+        if "Chrome_RenderWidgetHost" in buf.value:
+            found.append(h)
+            return False
+        return True
+
+    u32.EnumChildWindows(wintypes.HWND(hwnd), cb, 0)
+    return found[0] if found else None
+
+
+def _post_end(hwnd):
+    """向渲染窗口投递一次 End（不进系统输入队列）。返回是否投递成功。
+
+    为什么这样能当 Ctrl+End 用：Chromium 判断修饰键时读的是系统真实键盘状态，
+    不认消息里带的状态。录音时 Ctrl 本来就被真实按着，所以一个纯 End
+    落到渲染窗口就会被解释成 Ctrl+End（2026-12-03 实测：投递后打字落在全文末尾）。
+
+    为什么必须走 PostMessage：它不进系统输入队列，低级键盘钩子收不到，
+    因此不会触发「录音中按了别的键就结束语音」；微信输入法也截不到
+    （实测钩子收到 0 个事件）。
+    """
+    child = _render_widget(hwnd)
+    if not child:
+        return False
+    lp_down = 1 | (SC_ENDK << 16) | (1 << 24)
+    lp_up = lp_down | (1 << 30) | (1 << 31)
+    ok = u32.PostMessageW(wintypes.HWND(child), WM_KEYDOWNK, VK_ENDK, lp_down)
+    time.sleep(0.01)
+    ok = u32.PostMessageW(wintypes.HWND(child), WM_KEYUPK, VK_ENDK, lp_up) and ok
+    return bool(ok)
+
+
+def _caret_to_end(e, hwnd=None):
     """把插入点移到文末。返回 (ok, 说明)。
 
-    只用辅助功能接口，**绝不注入按键**。原因是 2026-12-03 抓到的：
-    录音进行中注入 Ctrl+End 时，微信输入法会把它截下来、换成自己合成的按键
-    再放出去（dwExtraInfo 变成它的 0x57545950），我们的键盘钩子认不出这是
-    自己发的，于是当成「用户按了别的键」，把语音关掉 —— 表现为光标和语音
-    状态各闪一下就消失。
+    录音进行中（Ctrl 按着）：只把 End 投进渲染窗口，等价于 Ctrl+End，
+    全程不产生系统输入事件，钩子与输入法都看不到。这是 2026-12-03 实测的结论。
 
-    空输入框直接返回：那里只有一个插入点，SetFocus 已经把光标放进去了。
-    任何程序化改选区都会让 Chromium 重建 DOM、把焦点丢掉
-    （2026-12-03 实测「光标闪一下就没了」）。
+    其余情况退回 TextPattern。**绝不注入真实按键**：录音中注入 Ctrl+End 会被
+    微信输入法截下来、换成自己合成的按键再放出去（dwExtraInfo 变成 0x57545950），
+    我们的键盘钩子认不出是自己发的，于是当成「用户按了别的键」把语音关掉。
+
+    空输入框在 TextPattern 分支里直接返回：那里只有一个插入点，
+    SetFocus 已经把光标放进去，程序化改选区反而会让 Chromium 重建 DOM、丢掉焦点。
     """
+    if hwnd and _ctrl_is_down() and _post_end(hwnd):
+        return True, "已投递 End（录音中 Ctrl 按着，等同 Ctrl+End）"
     pattern = _text_pattern(e)
     if not pattern:
         return True, "无 TextPattern，保持 SetFocus 的位置"
@@ -794,7 +854,7 @@ def focus_input():
             if not focused:
                 return PlaceResult.FAIL, "点击后焦点仍未进入"
 
-        ok, why = _caret_to_end(target)
+        ok, why = _caret_to_end(target, hwnd)
         if ok:
             _trace_focus_async(target, "置入")
         return PlaceResult.OK, "%s（%s · %s · 面积 %d）" % (
