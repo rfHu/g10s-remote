@@ -41,14 +41,6 @@ except Exception as _e:            # 模块缺失或被安全软件拦下：功�
 else:
     _UIA_IMPORT_ERR = ""
 
-try:
-    import hint
-except Exception as _e:            # 提示窗口建不起来也只是少一句话，录音照常
-    hint = None
-    _HINT_IMPORT_ERR = repr(_e)
-else:
-    _HINT_IMPORT_ERR = ""
-
 u32 = ctypes.WinDLL("user32", use_last_error=True)
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 k32.CreateMutexW.restype = ctypes.c_void_p
@@ -805,49 +797,52 @@ class Voice:
 
 VOICE = Voice()
 
-# ---------------- 麦克风键：先看光标在哪，再决定录音还是只放光标 ----------------
+# ---------------- 麦克风键：先录音，再回头把光标放进输入框 ----------------
 # 为什么必须开线程：麦克风键走 Raw Input，处理代码在主线程，而主线程要随时能回应
 # 低级钩子的回调（回调超过 300ms 会被系统静默摘钩，整个键盘从此失灵）。
 # UIA 是跨进程调用，几十到几百毫秒，就地做等于把钩子拖死。
-_FOCUS_BUSY = threading.Event()     # 判定/置入进行中
-_FOCUS_CANCEL = threading.Event()   # 「按住说话」时手已松开，别再开始录音
-
-
-def focus_busy():
-    return _FOCUS_BUSY.is_set()
+_FOCUS_BUSY = threading.Event()     # 置入进行中（只用于后台补光标，不再吞按键）
 
 
 def voice_start():
-    """麦克风键「开始说话」的唯一入口：先确认光标在输入框里。
+    """麦克风键「开始说话」的唯一入口：先开始录音，再补光标。
 
-    光标已经在框里 → 直接注入 Ctrl+Win 开始录音（和原来一样）。
-    不在框里       → 只把光标放进去，本次不录音；用户再按一次才说话。
-    系统答不出     → 当成「在」，直接录音（宁可多说一句，也别在系统卡壳时吞话）。
+    顺序是「先录音、后置入」。理由是微信输入法在松开 Win 的那一刻才上屏，
+    置入只要在那之前完成就行 —— 用户按完立刻开口，一个字都不会丢。
+    （2026-12-03 实测：录音进行中 SetFocus 有效，焦点能切进输入框并留住。）
     """
-    if _FOCUS_BUSY.is_set():
-        # 上一次判定还没结束。这一下丢弃：一次按 = 一个动作，
-        # 最坏是少做一件事（再按一次即可），不会出现「以为没录、其实在录」。
-        log("麦克风键：上一次判定还在进行，本次忽略")
-        return
+    VOICE.press()
     if uia_focus is None:
-        VOICE.press()
+        return
+    if _FOCUS_BUSY.is_set():
+        # 上一次置入还在跑（连按两下时会出现）。这一次不必再补一遍，
+        # 但录音已经开始了，不能像以前那样把这次按键整个丢掉。
+        log("[focus] 上一次置入尚未结束，本次跳过判定")
         return
     _FOCUS_BUSY.set()
-    _FOCUS_CANCEL.clear()
     threading.Thread(target=_focus_worker, name="voice-focus", daemon=True).start()
 
 
 def _focus_worker():
+    """后台补贴：录音已经在进行，这里只负责把光标挪进输入框。
+
+    不提示、不影响录音。置入失败就失败 —— 字会进剪贴板，
+    微信输入法自己会提示，用户按 Ctrl+V 补上。
+    """
     try:
         t0 = time.time()
         try:
             state, why = uia_focus.check_focus()
         except Exception as e:
-            log("[focus] 判定出错 %r，按「直接录音」处理" % (e,))
-            state, why = uia_focus.FocusState.UNKNOWN, "判定异常"
+            log("[focus] 判定出错 %r，不处理" % (e,))
+            return
         log("[focus] 判定 %s（%s）%.0f ms" % (state, why, (time.time() - t0) * 1000))
         if state != uia_focus.FocusState.OUT:
-            _start_recording()
+            return
+        if not VOICE.held:
+            # 判定还没做完就松手了：这句话的字已经按原焦点上屏，
+            # 现在再挪光标只会影响下一次按键，不如不动。
+            log("[focus] 已松手，跳过置入")
             return
         try:
             res, why = uia_focus.focus_input()
@@ -858,41 +853,16 @@ def _focus_worker():
                  uia_focus.PlaceResult.UNSUPPORTED: "跳过"}.get(res, res)
         log("[focus] 置入 %s（%s）%.0f ms" % (label, why, (time.time() - t0) * 1000))
 
-        if res == uia_focus.PlaceResult.UNSUPPORTED:
-            # 微信这类自绘界面拿不到控件信息，再怎么试也没用。
-            # 退回旧行为直接录音：用户多半已经把光标点进去了，说了就能上屏。
-            log("[focus] 该应用不支持自动定位，本次按「直接录音」处理")
-            _start_recording()
-            return
-
-        # 本次不录音，等用户看见光标再按一次。第一句以否定开头是故意的：
-        # 用户可能已经开口了，必须立刻知道「这次没说上」。
-        _hint("未开始录音 · 光标已就位，再按一次说话" if res == uia_focus.PlaceResult.OK
-              else "这个窗口没有可输入的框")
+        if not VOICE.held:
+            # 置入期间松手了。置入里的 Ctrl+End 可能和 release 的松键交叉，
+            # 补一次 Ctrl 松开，保证不留下按住的修饰键（多松一次无害）。
+            try:
+                _send(VK_LCONTROL, up=True)
+            except Exception:
+                pass
+            log("[focus] 置入期间已松手，补发 Ctrl 松开")
     finally:
         _FOCUS_BUSY.clear()
-
-
-def _hint(text):
-    if hint is None:
-        return
-    try:
-        hint.show(text)
-    except Exception as e:
-        log("[hint] 弹提示失败 %r（不影响录音）" % (e,))
-
-
-def _start_recording():
-    if _FOCUS_CANCEL.is_set():
-        log("麦克风键：判定期间已经松手，不开始录音")
-        return
-    # 上一句「未开始录音」可能还挂在屏幕上，开始录音就该收了，否则自相矛盾
-    if hint is not None:
-        try:
-            hint.hide()
-        except Exception:
-            pass
-    VOICE.press()
 
 
 # ---------------- 自定义模式的「保持按下」 ----------------
@@ -1468,10 +1438,6 @@ def on_raw_input(lparam):
                 voice_start()
     elif usage == 0:
         if CFG.voice_mode == "hold":
-            if focus_busy():
-                # 判定还没做完手就松了：告诉那边别开始录音，
-                # 否则会把 Ctrl+Win 按下去没人松，键盘一直处于快捷键状态。
-                _FOCUS_CANCEL.set()
             VOICE.release()
     elif usage == USAGE_MUTE:
         # 语音进行中：这个键只用来结束语音，不切换模式。
@@ -2249,17 +2215,9 @@ def main():
     # 麦克风键的焦点判定：日志接到同一个文件，失败原因才能查
     if uia_focus is not None:
         uia_focus.set_logger(log)
-        log("麦克风键：已接入焦点判定（不在输入框时先放光标，不录音）")
+        log("麦克风键：已接入自动置入（先录音，后台把光标放进输入框）")
     else:
         log("警告：焦点判定模块不可用（%s），麦克风键按原样直接录音" % _UIA_IMPORT_ERR)
-
-    # 提示窗口先建好（隐藏着）：首次置入时不必现建线程，也早点发现建不起来
-    if hint is not None:
-        hint.set_logger(log)
-        if hint.preload():
-            log("提示窗口已就绪（屏幕下方居中，不抢焦点、不挡点击）")
-        else:
-            log("警告：提示窗口创建失败（%s），置入后不会有飘字" % _HINT_IMPORT_ERR)
 
     hook = None
     if any(KEY_ACTIONS_BY_MODE.values()) or INTERCEPT_ONLY:
