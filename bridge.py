@@ -41,6 +41,14 @@ except Exception as _e:            # 模块缺失或被安全软件拦下：功�
 else:
     _UIA_IMPORT_ERR = ""
 
+try:
+    import hint
+except Exception as _e:            # 提示窗口建不起来也只是少一句话，录音照常
+    hint = None
+    _HINT_IMPORT_ERR = repr(_e)
+else:
+    _HINT_IMPORT_ERR = ""
+
 u32 = ctypes.WinDLL("user32", use_last_error=True)
 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
 k32.CreateMutexW.restype = ctypes.c_void_p
@@ -847,15 +855,33 @@ def _focus_worker():
             ok, why = False, repr(e)
         log("[focus] 置入 %s（%s）%.0f ms"
             % ("成功" if ok else "失败", why, (time.time() - t0) * 1000))
-        # 本次不录音，等用户看见光标再按一次。
+        # 本次不录音，等用户看见光标再按一次。第一句以否定开头是故意的：
+        # 用户可能已经开口了，必须立刻知道「这次没说上」。
+        _hint("未开始录音 · 光标已就位，再按一次说话" if ok
+              else "这个窗口没有可输入的框")
     finally:
         _FOCUS_BUSY.clear()
+
+
+def _hint(text):
+    if hint is None:
+        return
+    try:
+        hint.show(text)
+    except Exception as e:
+        log("[hint] 弹提示失败 %r（不影响录音）" % (e,))
 
 
 def _start_recording():
     if _FOCUS_CANCEL.is_set():
         log("麦克风键：判定期间已经松手，不开始录音")
         return
+    # 上一句「未开始录音」可能还挂在屏幕上，开始录音就该收了，否则自相矛盾
+    if hint is not None:
+        try:
+            hint.hide()
+        except Exception:
+            pass
     VOICE.press()
 
 
@@ -2216,6 +2242,14 @@ def main():
         log("麦克风键：已接入焦点判定（不在输入框时先放光标，不录音）")
     else:
         log("警告：焦点判定模块不可用（%s），麦克风键按原样直接录音" % _UIA_IMPORT_ERR)
+
+    # 提示窗口先建好（隐藏着）：首次置入时不必现建线程，也早点发现建不起来
+    if hint is not None:
+        hint.set_logger(log)
+        if hint.preload():
+            log("提示窗口已就绪（屏幕下方居中，不抢焦点、不挡点击）")
+        else:
+            log("警告：提示窗口创建失败（%s），置入后不会有飘字" % _HINT_IMPORT_ERR)
 
     hook = None
     if any(KEY_ACTIONS_BY_MODE.values()) or INTERCEPT_ONLY:
