@@ -23,3 +23,12 @@ __pycache__/
 
 # WorkBuddy 内部工作日志/记忆，不随仓库公开
 .workbuddy/
+
+# Windows 设备名误建的文件
+# Git Bash 里写 `> nul` 不会丢弃输出，而是就地建一个叫 nul 的文件；
+# 而 nul 是保留设备名，删它时回收站会报「设备名无效」，只能重启后从资源管理器删。
+# 这类文件永远不该入库。
+nul
+con
+aux
+prn
