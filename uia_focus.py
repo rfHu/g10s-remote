@@ -496,30 +496,93 @@ def _click_center(e):
     return True
 
 
-def _send_ctrl_end():
-    """TextPattern 不可用时的兜底：注入 Ctrl+End。"""
-    u32.keybd_event(0x11, 0, 0, MAGIC_EXTRA)               # Ctrl down
-    time.sleep(0.01)
-    u32.keybd_event(0x23, 0, 0, MAGIC_EXTRA)               # End down
-    time.sleep(0.01)
-    u32.keybd_event(0x23, 0, 0x0002, MAGIC_EXTRA)          # End up
-    time.sleep(0.01)
-    u32.keybd_event(0x11, 0, 0x0002, MAGIC_EXTRA)          # Ctrl up
-    return True
-
-
 # ---------------------------------------------------------------- 插入点移到末尾
-def _caret_to_end(e):
-    """把插入点移到文末：注入一次原生的 Ctrl+End。返回 (ok, 说明)。
+# IUIAutomationTextPattern
+TP_get_DocumentRange = 7
 
-    不再用 TextPattern 改选区。2026-12-03 在 WorkBuddy 上实测：空输入框
-    （contenteditable 只挂着占位符）里程序化 Select 之后，焦点报告为真、
-    光标却不画出来，鼠标划过才出现，紧接着的语音也没有落点 —— 选区只写进了
-    辅助功能层，没有真正落到 DOM 上。原生按键由编辑器自己处理，选区一定
-    落进 DOM，输入法也认这个位置。
+# IUIAutomationTextRange
+TR_Clone = 3
+TR_CompareEndpoints = 5
+TR_MoveEndpointByRange = 15
+TR_Select = 16
+
+EP_START = 0
+EP_END = 1
+
+
+def _text_pattern(e):
+    out = c_void_p()
+    hr = _vcall(e.ptr, E_GetCurrentPattern, HRESULT, [c_int, POINTER(c_void_p)],
+                PATTERN_TEXT, byref(out))
+    return out.value if _ok(hr) and out.value else None
+
+
+def _document_range(pattern):
+    out = c_void_p()
+    hr = _vcall(pattern, TP_get_DocumentRange, HRESULT, [POINTER(c_void_p)], byref(out))
+    return out.value if _ok(hr) and out.value else None
+
+
+def _range_empty(rng):
+    """这个范围是不是空的（起点等于终点）。"""
+    cp = c_int(-1)
+    hr = _vcall(rng, TR_CompareEndpoints, HRESULT,
+                [c_int, c_void_p, c_int, POINTER(c_int)], EP_START, rng, EP_END, byref(cp))
+    return _ok(hr) and cp.value == 0
+
+
+def _caret_to_end(e):
+    """把插入点移到文末。返回 (ok, 说明)。
+
+    只用辅助功能接口，**绝不注入按键**。原因是 2026-12-03 抓到的：
+    录音进行中注入 Ctrl+End 时，微信输入法会把它截下来、换成自己合成的按键
+    再放出去（dwExtraInfo 变成它的 0x57545950），我们的键盘钩子认不出这是
+    自己发的，于是当成「用户按了别的键」，把语音关掉 —— 表现为光标和语音
+    状态各闪一下就消失。
+
+    空输入框直接返回：那里只有一个插入点，SetFocus 已经把光标放进去了。
+    任何程序化改选区都会让 Chromium 重建 DOM、把焦点丢掉
+    （2026-12-03 实测「光标闪一下就没了」）。
     """
-    _send_ctrl_end()
-    return True, "已注入 Ctrl+End"
+    pattern = _text_pattern(e)
+    if not pattern:
+        return True, "无 TextPattern，保持 SetFocus 的位置"
+    doc = None
+    clone = None
+    try:
+        doc = _document_range(pattern)
+        if not doc:
+            return True, "取不到 DocumentRange，保持 SetFocus 的位置"
+        if _range_empty(doc):
+            return True, "空输入框，SetFocus 已就位（未动选区）"
+
+        out = c_void_p()
+        hr = _vcall(doc, TR_Clone, HRESULT, [POINTER(c_void_p)], byref(out))
+        clone = out.value if _ok(hr) and out.value else None
+        if not clone:
+            return True, "Clone 失败，保持 SetFocus 的位置"
+
+        # 把克隆范围的起点挪到文档末尾 -> 得到一个停在文末的空范围
+        _vcall(clone, TR_MoveEndpointByRange, HRESULT,
+               [c_int, c_void_p, c_int], EP_START, doc, EP_END)
+        cp = c_int(-1)
+        hr = _vcall(clone, TR_CompareEndpoints, HRESULT,
+                    [c_int, c_void_p, c_int, POINTER(c_int)],
+                    EP_START, clone, EP_END, byref(cp))
+        if not _ok(hr) or cp.value != 0:
+            # 不是空范围就绝不 Select：否则会把整篇选中，语音上屏会把全文替换掉
+            return False, "范围不是空范围（cp=%d），已放弃" % cp.value
+
+        hr = _vcall(clone, TR_Select, HRESULT, [])
+        if not _ok(hr):
+            return True, "Select 失败(0x%08X)，保持 SetFocus 的位置" % _hr_hex(hr)
+        return True, "TextPattern 已定位到文末"
+    finally:
+        if clone:
+            _release(clone)
+        if doc:
+            _release(doc)
+        _release(pattern)
 
 
 # ---------------------------------------------------------------- 置入后盯焦点
