@@ -323,7 +323,7 @@
 </head>
 <body>
 <header class="topbar"><div class="topbar-inner">
-  <h1>G10S 遥控器按键说明 <span class="ver">v0.0.5-pre</span></h1>
+  <h1>G10S 遥控器按键说明 <span class="ver">v0.0.5</span></h1>
   <p class="sub">同一批按键在三种模式下做不同的事 · 把鼠标移到卡片上可高亮对应按键</p>
   <nav>
     <button class="on" data-t="p1">模式切换</button>
@@ -542,9 +542,10 @@
   <section id="p6">
     <div class="changelog">
       <p class="lead">按版本倒序记录每次更新，完整历史见仓库的 CHANGELOG.md。</p>
-      <div class="ver-block"><div class="ver-head"><span class="ver-tag">v0.0.5-pre</span><span class="ver-date">2026-12-03</span></div><ul><li><strong>麦克风键按下即录音，同时把光标置入输入框</strong>：大多数应用里（Edge、WorkBuddy、记事本、网页回复框等），按完就能开口，松手后文字直接落在框里，不再丢字</li>
+      <div class="ver-block"><div class="ver-head"><span class="ver-tag">v0.0.5</span><span class="ver-date">2026-12-03</span></div><ul><li><strong>麦克风键按下即录音，同时把光标置入输入框</strong>：大多数应用里（Edge、WorkBuddy、记事本、网页回复框等），按完就能开口，松手后文字直接落在框里，不再丢字</li>
 <li>少数应用（如微信）不对外暴露输入框控件信息，无法置入光标：照常录音，识别结果由输入法放进剪贴板，按 <code>Ctrl+V</code> 贴上即可</li>
-<li>支持更多输入场景：网页里没有 role 的 contenteditable 编辑框、Win11 记事本的编辑区都能置入光标</li></ul></div>
+<li>支持更多输入场景：网页里没有 role 的 contenteditable 编辑框、Win11 记事本的编辑区都能置入光标</li>
+<li>修正自定义模式下配置了语音键却不生效的问题：此前该路径注入的按键带内部标记，微信输入法不认；配置为语音组合的按键改走语音通道，同时获得自动置入光标</li></ul></div>
 <div class="ver-block"><div class="ver-head"><span class="ver-tag">v0.0.4</span><span class="ver-date">2026-11-24</span></div><ul><li>新增「自定义模式」：<strong>默认关闭</strong>，需用户在说明页主动开启；除静音键和音量键外，可给程序能识别的遥控按键设置自己的键盘快捷键</li>
 <li>新增可切换开关：静音键与托盘左键单击是否允许切进自定义模式；关闭后右键菜单里的「自定义模式」置灰不可点，但仍可直接从菜单开启该功能</li>
 <li>说明页新增「自定义按键」页签：可把遥控按键映射到键盘组合、鼠标按键或滚轮（含修饰键），点按钮捕获或下拉点选，修改后自动保存，已映射的按键右侧可点 × 去掉映射；配置保存在 <code>%APPDATA%\G10S-Remote\config.json</code></li>
