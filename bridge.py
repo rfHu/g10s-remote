@@ -443,6 +443,17 @@ def apply_custom_config(cfg):
            len(CUSTOM_CFG.get("bindings", {}))))
 
 
+def _voice_combo(mods, main_vk):
+    """目标按键是不是「Ctrl+Win」这个语音组合（修饰键变体也算）。
+
+    自定义模式里把某个键配成 Ctrl+Win，唯一目的是语音输入，但它不能走 HELD：
+    HELD 注入时带 MAGIC_EXTRA，而微信输入法不认带标记的按键（见 Voice.press
+    里的注释）。所以这类绑定统一交给 VOICE 状态机 —— 顺带也拿到了自动置入。
+    """
+    keys = {custom_mode.normalize_mod(k) or k for k in (tuple(mods) + (main_vk,))}
+    return keys == {VK_CONTROL, VK_LWIN}
+
+
 def run_action(act):
     """钩子与 Raw Input 共用的动作执行口，只在消息循环线程调用。"""
     if len(act) == 4:
@@ -461,6 +472,14 @@ def run_action(act):
         return
     elif kind == "hold":
         mods, main_vk = target
+        if _voice_combo(mods, main_vk):
+            # 走 VOICE 而不是 HELD：HELD 的注入带 MAGIC_EXTRA，输入法不认，
+            # 表现为「配了语音键但按下去没反应」。
+            if VOICE.held:
+                VOICE.release("再次按下")
+            else:
+                voice_start()
+            return
         if HELD.active and HELD.source == src_id:
             HELD.release("再次按下")
         else:
@@ -468,6 +487,14 @@ def run_action(act):
         return
     elif kind == "chord":
         mods, main_vk = target
+        if _voice_combo(mods, main_vk):
+            # 没勾「保持按下」也按语音处理：Ctrl+Win 没有别的用途，
+            # 一次性敲出去只会让语音闪一下就结束。
+            if VOICE.held:
+                VOICE.release("再次按下")
+            else:
+                voice_start()
+            return
         tap_chord(mods, main_vk)
     elif kind == "wheel":
         mods, delta = target
@@ -1414,7 +1441,10 @@ def on_raw_input(lparam):
     # OK/麦克风不产生键盘事件，钩子的 preempt_stages 看不到它们；
     # 保持按下中按到这两个键时，必须在这里单独补一次「只松开、不执行」。
     if usage in (USAGE_VOICE, USAGE_OK):
-        src_id = "consumer:0x%04X" % usage
+        # 必须和 custom_mode.SOURCES 里的 id 同格式（"consumer:0xCF"）。
+        # 原来写 0x%04X 生成 "consumer:0x00CF"，永远匹配不上 HELD.source，
+        # 于是同一个键的第二次报文会被当成「别的键」去打断保持按下。
+        src_id = "consumer:0x%02X" % usage
         if HELD.active and HELD.source != src_id:
             HELD.release("被 %s 打断" % src_id)
             return
