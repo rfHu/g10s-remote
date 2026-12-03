@@ -850,14 +850,24 @@ def _focus_worker():
             _start_recording()
             return
         try:
-            ok, why = uia_focus.focus_input()
+            res, why = uia_focus.focus_input()
         except Exception as e:
-            ok, why = False, repr(e)
-        log("[focus] 置入 %s（%s）%.0f ms"
-            % ("成功" if ok else "失败", why, (time.time() - t0) * 1000))
+            res, why = uia_focus.PlaceResult.FAIL, repr(e)
+        label = {uia_focus.PlaceResult.OK: "成功",
+                 uia_focus.PlaceResult.FAIL: "失败",
+                 uia_focus.PlaceResult.UNSUPPORTED: "跳过"}.get(res, res)
+        log("[focus] 置入 %s（%s）%.0f ms" % (label, why, (time.time() - t0) * 1000))
+
+        if res == uia_focus.PlaceResult.UNSUPPORTED:
+            # 微信这类自绘界面拿不到控件信息，再怎么试也没用。
+            # 退回旧行为直接录音：用户多半已经把光标点进去了，说了就能上屏。
+            log("[focus] 该应用不支持自动定位，本次按「直接录音」处理")
+            _start_recording()
+            return
+
         # 本次不录音，等用户看见光标再按一次。第一句以否定开头是故意的：
         # 用户可能已经开口了，必须立刻知道「这次没说上」。
-        _hint("未开始录音 · 光标已就位，再按一次说话" if ok
+        _hint("未开始录音 · 光标已就位，再按一次说话" if res == uia_focus.PlaceResult.OK
               else "这个窗口没有可输入的框")
     finally:
         _FOCUS_BUSY.clear()

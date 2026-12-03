@@ -537,6 +537,9 @@
       <div class="ver-block"><div class="ver-head"><span class="ver-tag">v0.0.5-pre</span><span class="ver-date">2026-12-03</span></div><ul><li>麦克风键先确认光标在不在输入框里再说话：已经在框里就照常录音；不在就只把光标放进输入框、<strong>本次不录音</strong>，再按一次才开始说话 —— 避免对着空气说一段话什么都没上屏</li>
 <li>判定只查当前焦点元素，正常情况几毫秒；确实需要找输入框时约 0.3–0.5 秒，这期间按下的麦克风键会被忽略</li>
 <li>光标被置入时在屏幕下方弹一句提示（<code>未开始录音 · 光标已就位，再按一次说话</code>；找不到框时说 <code>这个窗口没有可输入的框</code>）：不抢焦点、不挡点击、不进任务栏，显示 1.8 秒后淡出</li>
+<li><strong>支持没有 <code>role</code> 的 contenteditable 编辑框</strong>（很多网页的回复框、在线编辑器都属这类）：这类框在辅助功能里是「可聚焦的容器」，不是标准输入框，之前会漏掉</li>
+<li><strong>微信这类自绘界面查不到输入框时，退回直接录音</strong>，不再弹「这个窗口没有可输入的框」并拒绝说话</li>
+<li>判定「窗口里有没有网页正文」的比例从 80% 降到 25%：之前同一个浏览器窗口大一点小一点就会在两个分支之间翻，翻错时会把光标送进地址栏</li>
 <li>系统和窗口都答不出来时按「直接录音」处理，不会把话吞掉</li>
 <li>说明页版本日志支持 <code>-pre</code> 预发布号</li></ul></div>
 <div class="ver-block"><div class="ver-head"><span class="ver-tag">v0.0.4</span><span class="ver-date">2026-11-24</span></div><ul><li>新增「自定义模式」：<strong>默认关闭</strong>，需用户在说明页主动开启；除静音键和音量键外，可给程序能识别的遥控按键设置自己的键盘快捷键</li>

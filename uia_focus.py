@@ -163,12 +163,17 @@ W_GetNextSiblingElement = 6
 
 PID_IS_READONLY = 30046
 CT_EDIT = 50004
+CT_CUSTOM = 50025
+CT_GROUP = 50026
 CT_DOCUMENT = 50030
-CT_WINDOW = 50000
+CT_WINDOW = 50032
 PATTERN_TEXT = 10014
 
-CTYPE_NAMES = {50000: "Window", 50004: "Edit", 50005: "Button", 50020: "Text",
-               50026: "Group", 50030: "Document", 50033: "Pane", 50044: "TabItem"}
+# 控制类型 id 是 UIA 的公开常量，之前这张表把 Button/Hyperlink 写反了、
+# Window 写成了 50000（那是 Button），导致 _in_document 的「到窗口就停」形同虚设。
+CTYPE_NAMES = {50000: "Button", 50004: "Edit", 50005: "Hyperlink", 50019: "TabItem",
+               50020: "Text", 50025: "Custom", 50026: "Group", 50030: "Document",
+               50032: "Window", 50033: "Pane"}
 
 
 def _ctype_name(ct):
@@ -400,12 +405,20 @@ def _in_document(walker, ptr, limit=12):
 def _rejection(e, win_area):
     """不能当输入框的原因；返回空列表表示合格。"""
     reasons = []
+    container = False
     if e.ctype == CT_EDIT:
         pass
     elif e.ctype == CT_DOCUMENT:
         # 整页正文本身也是可编辑的 Document，不排掉会把光标送进文章里
         if win_area and e.area * 5 >= win_area * 4:
             reasons.append("Document 占窗口 %.0f%%（当正文排除）" % (e.area * 100.0 / win_area))
+    elif e.ctype in (CT_GROUP, CT_CUSTOM):
+        # 没有 role 的 contenteditable（很多网页编辑框、论坛回复框）在 UIA 里
+        # 就是一个可聚焦、带 TextPattern 的 Group，不是 Edit（2026-12-03 实测）。
+        # 这类容器的 IsReadOnly 恒为真，不能拿它当判据，只认「可聚焦 + 可读写文本」。
+        container = True
+        if not e.text_pattern:
+            reasons.append("容器不带 TextPattern（不是可编辑区）")
     else:
         reasons.append("类型是 %s" % _ctype_name(e.ctype))
     if not e.enabled:
@@ -414,13 +427,21 @@ def _rejection(e, win_area):
         reasons.append("IsOffscreen 为真")
     if e.password:
         reasons.append("密码框")
-    if e.readonly:
+    if e.readonly and not container:
         reasons.append("只读")
     if not e.focusable:
         reasons.append("不可聚焦")
     if e.area <= 0:
         reasons.append("面积为 0")
     return reasons
+
+
+def _focusable(ptr):
+    """只问一次「可聚焦吗」：容器型候选的第一道筛子（一个 Elem 要十几次跨进程调用）。"""
+    got = wintypes.BOOL(0)
+    hr = _vcall(ptr, E_get_CurrentIsKeyboardFocusable, HRESULT,
+                [POINTER(wintypes.BOOL)], byref(got))
+    return _ok(hr) and bool(got.value)
 
 
 def _pick(cands, mouse, walker, has_page):
@@ -433,7 +454,9 @@ def _pick(cands, mouse, walker, has_page):
         if has_page:
             # 窗口里有整页正文 → 这是浏览器 / Electron，只认网页内容里的框，
             # 免得把光标送进 Chrome 的地址栏。
-            tier = 0 if _in_document(walker, e.ptr) else 1
+            # 正文 Document 本身也算第一档：Win11 记事本的编辑区就是一个
+            # Document，它当然不在自己的祖先链里（2026-12-03 实测）。
+            tier = 0 if (e.ctype == CT_DOCUMENT or _in_document(walker, e.ptr)) else 1
             if tier == 1:
                 continue
         else:
@@ -442,10 +465,12 @@ def _pick(cands, mouse, walker, has_page):
         cx, cy = e.center()
         dist = abs(cx - mx) + abs(cy - my)
         has_text = 0 if e.text_pattern else 1
-        scored.append((tier, inside, dist, has_text, e.area, id(e), e))
+        # 同分时优先真 Edit：容器型（Group）可能是包住输入框的外壳
+        kind = 0 if e.ctype == CT_EDIT else 1
+        scored.append((tier, inside, dist, has_text, kind, e.area, id(e), e))
     if not scored:
         return None
-    scored.sort(key=lambda t: t[:5])
+    scored.sort(key=lambda t: t[:6])
     return scored[0][-1]
 
 
@@ -572,53 +597,111 @@ def check_focus():
         _release(ptr)
 
 
+class PlaceResult:
+    OK = "ok"                    # 光标已经放进去了
+    FAIL = "fail"                # 这个窗口里有输入框的样子，但没成功
+    UNSUPPORTED = "unsupported"  # 这个应用根本不提供控件信息（微信这类），别再试
+
+
 def focus_input():
-    """把光标送进前台窗口的输入框，并把插入点移到文末。返回 (ok, 说明)。"""
+    """把光标送进前台窗口的输入框，并把插入点移到文末。返回 (PlaceResult, 说明)。"""
     autom = _automation()
     if not autom:
-        return False, "UIA 不可用"
+        return PlaceResult.FAIL, "UIA 不可用"
     hwnd = u32.GetForegroundWindow()
     if not hwnd:
-        return False, "没有前台窗口"
+        return PlaceResult.FAIL, "没有前台窗口"
     win_area = _window_area(hwnd)
     win = _element_from_handle(autom, hwnd)
     if not win:
-        return False, "取不到窗口元素（可能刚关闭）"
+        return PlaceResult.FAIL, "取不到窗口元素（可能刚关闭）"
 
     raw = []
     elems = []
+    used = set()
     walker = None
     try:
         t0 = time.time()
         raw = _walk(autom, win)
-        # 只给 Edit / Document 建快照，别的一个字节都不读 —— 一个 Elem 要十几次跨进程调用
-        for p in raw:
-            if _read_ctype(p) in (CT_EDIT, CT_DOCUMENT):
-                elems.append(Elem(p))
-            else:
-                _release(p)
-        cost = (time.time() - t0) * 1000
+        cost_walk = (time.time() - t0) * 1000
 
-        has_page = any(e.ctype == CT_DOCUMENT and win_area and e.area * 5 >= win_area * 4
+        def collect(ctype_edit=True, ctype_doc=True, ctype_box=False):
+            """按需建快照。容器（Group/Custom）要额外问一次「可聚焦」，
+            所以默认不碰它们 —— 网页里几百个 Group 全查一遍会白花几百毫秒。"""
+            got = []
+            for p in raw:
+                if p in used:
+                    continue
+                ct = _read_ctype(p)
+                if ct == CT_EDIT and ctype_edit:
+                    pass
+                elif ct == CT_DOCUMENT and ctype_doc:
+                    pass
+                elif ct in (CT_GROUP, CT_CUSTOM) and ctype_box:
+                    if not _focusable(p):
+                        continue
+                else:
+                    continue
+                used.add(p)
+                got.append(Elem(p))
+            return got
+
+        # 第一遍只找 Edit / Document：绝大多数应用（含 WorkBuddy、记事本、浏览器
+        # 里正常的 input）都在这一遍命中，代价和加容器支持之前一样。
+        elems = collect()
+        # 「窗口里有页面正文」的判据。原来要求 Document ≥ 80% 窗口面积，
+        # 但实测在 79% 和 81% 之间来回跳（同一个浏览器，窗口大小不同就翻），
+        # 一旦判成「没有页面」，光标就会被送进地址栏 —— 比失败更糟。
+        # 浏览器 / Electron 的页面正文不会小于窗口的四分之一，按 25% 判更稳。
+        has_page = any(e.ctype == CT_DOCUMENT and win_area and e.area * 4 >= win_area
                        for e in elems)
         cands = [e for e in elems if not _rejection(e, win_area)]
-        _log("遍历 %d 个控件 / %d 个候选 / %d 个合格 / 网页模式=%s / %.0f ms"
-             % (len(raw), len(elems), len(cands), has_page, cost))
+
+        if not elems and len(raw) < 8:
+            # 微信这类自绘界面在 UIA 里只有窗口本身（实测 2 个控件、零输入框）。
+            # 这不是「没找到」，是「这个应用不提供」，再去试也永远失败。
+            return PlaceResult.UNSUPPORTED, "该应用不提供控件信息（仅 %d 个控件）" % len(raw)
+
+        walker = _control_view_walker(autom)
+
+        def pick(cs):
+            return _pick(cs, _cursor(), walker, has_page) if (walker and cs) else None
+
+        target = pick(cands)
+        if target is None:
+            # 第二遍才看容器型：没有 role 的 contenteditable 在 UIA 里是
+            # 「可聚焦 + 带 TextPattern 的 Group」，不是 Edit（2026-12-03 实测）。
+            # 触发条件是「第一遍选不出来」而不是「第一遍一个都没有」——
+            # 浏览器窗口里地址栏总在，候选永远不空，但那是要排除的东西。
+            boxes = collect(ctype_edit=False, ctype_doc=False, ctype_box=True)
+            if boxes:
+                elems += boxes
+                cands = [e for e in elems if not _rejection(e, win_area)]
+                _log("补充容器候选 %d 个（裸 contenteditable 这类）" % len(boxes))
+                target = pick(cands)
+
+        _log("遍历 %d 个控件 / %d 个候选 / %d 个合格 / 网页模式=%s / %.0f+%.0f ms"
+             % (len(raw), len(elems), len(cands), has_page, cost_walk,
+                (time.time() - t0) * 1000 - cost_walk))
+
         if not cands:
             # 把前几个被拒的原因写进日志：下次「按了没反应」能直接看出卡在哪一条
             for e in elems[:5]:
                 _log("  不可用 %s 面积=%d：%s"
                      % (_ctype_name(e.ctype), e.area, "; ".join(_rejection(e, win_area))))
-            return False, "这个窗口没有可输入的框"
+            return PlaceResult.FAIL, "这个窗口没有可输入的框"
 
-        walker = _control_view_walker(autom)
-        target = _pick(cands, _cursor(), walker, has_page) if walker else None
         if target is None:
-            return False, "候选都被分档规则排除了"
+            # 候选全被分档规则排除时，把每个候选的归属打出来，否则只能看到一句空结论
+            for e in cands:
+                _log("  落选 %s 面积=%d 在Document=%s 名称=%r"
+                     % (_ctype_name(e.ctype), e.area,
+                        _in_document(walker, e.ptr) if walker else "?", e.name[:20]))
+            return PlaceResult.FAIL, "候选都不在网页正文里（多半只剩地址栏）"
 
         hr = _vcall(target.ptr, E_SetFocus, HRESULT, [])
         if not _ok(hr):
-            return False, "SetFocus 失败 0x%08X" % _hr_hex(hr)
+            return PlaceResult.FAIL, "SetFocus 失败 0x%08X" % _hr_hex(hr)
 
         # 实测 10ms 内就生效，这里给到 150ms 是为了慢机器和首次建树
         focused = False
@@ -634,7 +717,7 @@ def focus_input():
         if not focused:
             if not ALLOW_CLICK_FALLBACK:
                 _log("SetFocus 未生效且点击兜底已关闭，放弃")
-                return False, "SetFocus 未生效（该应用需要真实点击）"
+                return PlaceResult.FAIL, "SetFocus 未生效（该应用需要真实点击）"
             _log("SetFocus 未生效，补一次真实点击")
             _click_center(target)
             for _ in range(15):
@@ -646,16 +729,19 @@ def focus_input():
                     focused = True
                     break
             if not focused:
-                return False, "点击后焦点仍未进入"
+                return PlaceResult.FAIL, "点击后焦点仍未进入"
 
         ok, why = _caret_to_end(target)
         if ok:
             _trace_focus_async(target, "置入")
-        return True, "%s（%s · %s · 面积 %d）" % (
+        return PlaceResult.OK, "%s（%s · %s · 面积 %d）" % (
             why, _ctype_name(target.ctype), target.name[:20], target.area)
     finally:
         for e in elems:
             _release(e.ptr)
+        for p in raw:
+            if p not in used:          # 没被包成 Elem 的原始指针要自己还
+                _release(p)
         if win:
             _release(win)
         if walker:
