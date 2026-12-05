@@ -10,7 +10,7 @@ import secrets
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 # ---------------- 源键定义 ----------------
 # id 带通道前缀，避免 VK 与消费者页 usage 的数字撞车。
@@ -439,17 +439,31 @@ class CaptureState:
 # ---------------- 本机控制服务 ----------------
 class ControlServer:
     def __init__(self, help_path, on_config_saved=None, on_event=None,
-                 on_set_mode=None, on_get_mode=None):
+                 on_set_mode=None, on_get_mode=None, port=0, token=None):
         self.help_path = help_path
         self.state = CaptureState()
-        self.token = secrets.token_hex(16)
+        # token 可由调用方持久化传入：换成固定端口后，重启前后的说明页要能共用
+        # 同一份凭据，否则浏览器里那个已经打开的页面刷新后会全部 403。
+        self.token = token or secrets.token_hex(16)
         self.on_config_saved = on_config_saved
         self.on_event = on_event or (lambda msg: None)
         self.on_set_mode = on_set_mode
         self.on_get_mode = on_get_mode
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
+        # 说明页存活标记：页面打开/心跳时刷新，关闭时清掉。
+        # 托盘双击看说明靠它判断「已经在浏览器里开着」，不再弹第二个标签。
+        self.last_seen = 0.0
+        self.port_note = ""
+        try:
+            self.httpd = ThreadingHTTPServer(("127.0.0.1", port), self._handler())
+        except OSError as e:
+            self.port_note = "端口 %d 绑定失败（%s），改用随机端口" % (port, e)
+            self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self.port = self.httpd.server_address[1]
         self._thread = None
+
+    def page_alive(self, window):
+        """说明页是否还开着：最近一次加载/心跳在 window 秒内。"""
+        return self.last_seen > 0 and (time.time() - self.last_seen) < window
 
     def start(self):
         self._thread = threading.Thread(target=self.httpd.serve_forever,
@@ -488,7 +502,11 @@ class ControlServer:
                 self._send(code, json.dumps(obj, ensure_ascii=False))
 
             def _authorized(self):
-                return self.headers.get("X-G10S-Token") == owner.token
+                if self.headers.get("X-G10S-Token") == owner.token:
+                    return True
+                # 心跳与关闭通知走 query 参数：sendBeacon 不能带自定义头。
+                q = parse_qs(urlsplit(self.path).query)
+                return (q.get("t") or [""])[0] == owner.token
 
             def _body(self):
                 try:
@@ -511,7 +529,25 @@ class ControlServer:
                         return
                     # 静态打开（file://）时占位符不会被替换，页面会给出提示。
                     html = html.replace("{{SESSION_TOKEN}}", owner.token)
+                    owner.last_seen = time.time()   # 页面被打开 = 有人在看
                     self._send(200, html, "text/html; charset=utf-8")
+                    return
+                if path == "/api/alive":
+                    # 页面每十几秒报一次到；用来判断「说明页还开着」。
+                    if not self._authorized():
+                        self._json(403, {"error": "forbidden"})
+                        return
+                    owner.last_seen = time.time()
+                    self._json(200, {"ok": True})
+                    return
+                if path == "/api/bye":
+                    # 关闭标签时 sendBeacon 到这里，立刻解除存活标记，
+                    # 这样下次双击托盘能马上重新打开。
+                    if not self._authorized():
+                        self._json(403, {"error": "forbidden"})
+                        return
+                    owner.last_seen = 0.0
+                    self._json(200, {"ok": True})
                     return
                 if path == "/api/config":
                     if not self._authorized():
@@ -560,6 +596,9 @@ class ControlServer:
                     ok = bool(owner.on_set_mode and owner.on_set_mode(mode))
                     owner.on_event("说明页切换模式：%s%s" % (mode, "（已拒绝）" if not ok else ""))
                     self._json(200 if ok else 403, {"ok": ok})
+                elif path == "/api/bye":
+                    owner.last_seen = 0.0
+                    self._json(200, {"ok": True})
                 elif path == "/api/capture/cancel":
                     owner.state.cancel()
                     self._json(200, {"ok": True})

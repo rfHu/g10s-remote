@@ -102,8 +102,11 @@ CUSTOM_POS_OVERRIDE = {
     "vk:0x27": KEY["ring"][1] - 0.5,  # 右，排在 OK 前面
     "consumer:0x41": KEY["right"][1] + 0.5,  # OK（飞鼠关），排在右方向键后面
     "mouse:left": 32.0,                     # OK（飞鼠开），排在飞鼠关后面
-    "consumer:0xE9": 48.0,                  # 音量+，显示在麦克风上面
-    "consumer:0xEA": 57.0,                  # 音量−，排在麦克风后面
+    # 麦克风锚点在遥控器正中（50,54），夹在两张音量键中间时它的线会横穿
+    # 音量键那两条向右的线。把它排到两张音量键下面，线只从下往上回中线。
+    "consumer:0xE9": 47.0,                  # 音量+
+    "consumer:0xEA": 52.0,                  # 音量−
+    "consumer:0xCF": 60.0,                  # 麦克风，排最后
 }
 CUSTOM_FORCE_WIRE = {"consumer:0x41", "mouse:left"}  # 两张 OK 共用中心锚点，都要画线
 
@@ -157,41 +160,47 @@ WATCH_RIGHT = [
 
 
 # 出厂默认行为：没被用户改过的键显示这些值，文字用浅灰。
+# 灰字统一一句话、只说「它本身是什么」，与对话/观看模式卡片同一口径：
+# 不写「不可修改」「改建后会怎样」这类解释，卡片标题和页脚已经讲过。
 CUSTOM_DEFAULTS = {
-    "vk:0xB3":       ("播放/暂停", "键盘上的 播放/暂停 键"),
-    "vk:0xA6":       ("浏览器后退", "键盘上的 浏览器后退 键"),
-    "vk:0xAC":       ("浏览器主页", "键盘上的 浏览器主页 键"),
-    "vk:0x5D":       ("菜单键", "键盘上的 菜单键（Apps）"),
-    "vk:0x21":       ("PageUp", "键盘上的 PageUp 键"),
-    "vk:0x22":       ("PageDown", "键盘上的 PageDown 键"),
-    "vk:0x26":       ("↑", "键盘上的 ↑ 键"),
-    "vk:0x28":       ("↓", "键盘上的 ↓ 键"),
-    "vk:0x25":       ("←", "键盘上的 ← 键"),
-    "vk:0x27":       ("→", "键盘上的 → 键"),
-    "vk:0x2E":       ("Backspace", "键盘上的 Backspace 键"),
-    "consumer:0x41": ("无", "键盘上无对应键（飞鼠关）"),
-    "consumer:0xCF": ("无", "键盘上无对应键"),
-    "consumer:0xE9": ("音量 +", "未改建：按一下音量增大一格。改建后按住会按系统节奏连发，松手回到原音量"),
-    "consumer:0xEA": ("音量 −", "未改建：按一下音量减小一格。改建后按住会按系统节奏连发，松手回到原音量"),
+    "vk:0xB3":       ("播放/暂停", "播放 / 暂停键"),
+    "vk:0xA6":       ("浏览器后退", "浏览器后退键"),
+    "vk:0xAC":       ("浏览器主页", "浏览器主页键"),
+    "vk:0x5D":       ("菜单键", "菜单键（Apps）"),
+    "vk:0x21":       ("PageUp", "PageUp 键"),
+    "vk:0x22":       ("PageDown", "PageDown 键"),
+    "vk:0x26":       ("↑", "↑ 键"),
+    "vk:0x28":       ("↓", "↓ 键"),
+    "vk:0x25":       ("←", "← 键"),
+    "vk:0x27":       ("→", "→ 键"),
+    "vk:0x2E":       ("Backspace", "Backspace 键"),
+    "consumer:0x41": ("无", "无对应键（飞鼠关）"),
+    "consumer:0xCF": ("无", "无对应键"),
+    "consumer:0xE9": ("音量 +", "音量 +（未改建）"),
+    "consumer:0xEA": ("音量 −", "音量 −（未改建）"),
     "mouse:left":    ("鼠标左键", "鼠标左键"),
 }
 
 # 这些按钮没有可映射的键盘事件，或按需求暂不允许修改；仍要展示默认行为。
+# 电源、静音放左列（一上一下），把左右两列的卡片数量拉开差距的问题解决掉。
 CUSTOM_READONLY = [
-    {"id": "power",   "label": "电源",        "key": "power",   "side": "right",
-     "default": "无",        "note": "红外电源键，无键盘事件，不可修改"},
+    {"id": "power",   "label": "电源",        "key": "power",   "side": "left",
+     "default": "无",        "note": "红外信号，蓝牙连接下无效"},
     {"id": "back",    "label": "飞鼠开关",    "key": "back",    "side": "right",
-     "default": "鼠标开关",   "note": "飞鼠硬件开关，无键盘事件，不可修改"},
-    {"id": "mute",    "label": "静音",        "key": "mute",    "side": "right",
-     "default": "切换模式",   "note": "模式切换键，不可修改"},
+     "default": "鼠标开关",   "note": "硬件开关，无键盘事件"},
+    {"id": "mute",    "label": "静音",        "key": "mute",    "side": "left",
+     "default": "切换模式",   "note": "切换模式，不动音量"},
 ]
+
+# 「不可改」卡片也按遥控器纵向位置排；静音要成为左列最后一张，排在 DEL 之后。
+CUSTOM_READONLY_POS = {"mute": 68.0}
 
 
 def custom_readonly_json():
     rows = []
     for row in CUSTOM_READONLY:
         item = dict(row)
-        item["pos"] = KEY[row["key"]][1]
+        item["pos"] = CUSTOM_READONLY_POS.get(row["id"], KEY[row["key"]][1])
         rows.append(item)
     return json.dumps(rows, ensure_ascii=False)
 
@@ -847,6 +856,13 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
   document.querySelectorAll('nav button').forEach(function (b) {
     b.addEventListener('click', function () { activate(b.dataset.t); });
   });
+  // 深链接：#p4 直接落在自定义按键页（刷新后仍停在原页签，也方便截图核对排版）
+  function fromHash() {
+    var id = (location.hash || '').slice(1);
+    if (id && document.getElementById(id)) activate(id);
+  }
+  window.addEventListener('hashchange', fromHash);
+  fromHash();
 
   // 联系页：点「复制」写入剪贴板（兼容非安全上下文的 file:// 打开方式）
   document.querySelectorAll('.ci-copy').forEach(function (btn) {
@@ -943,6 +959,19 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
   }
   var customReady = !!window.G10S_TOKEN &&
                     window.G10S_TOKEN.indexOf('{{') !== 0;
+  // 说明页唯一性：向本机服务报一次到，之后每 12 秒续一次；关标签时注销。
+  // 托盘双击看说明据「还开着」这个标记决定开新页还是切回原窗口。
+  if (customReady) {
+    var pingAlive = function () {
+      fetch('/api/alive?t=' + encodeURIComponent(window.G10S_TOKEN))
+        .catch(function () {});
+    };
+    pingAlive();
+    setInterval(pingAlive, 12000);
+    window.addEventListener('pagehide', function () {
+      navigator.sendBeacon('/api/bye?t=' + encodeURIComponent(window.G10S_TOKEN));
+    });
+  }
   var cLeft = document.getElementById('customLeft');
   var cRight = document.getElementById('customRight');
   var ctoggle = document.getElementById('customEnabled');

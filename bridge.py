@@ -26,6 +26,7 @@ import ctypes
 import os
 import queue
 import re
+import secrets
 import sys
 import threading
 import time
@@ -1854,6 +1855,20 @@ u32.CallNextHookEx.argtypes = (ctypes.c_void_p, ctypes.c_int, wintypes.WPARAM, w
 u32.CallNextHookEx.restype = ctypes.c_ssize_t
 u32.SetWindowsHookExW.restype = ctypes.c_void_p
 
+# 找浏览器里的说明页窗口（托盘双击时不重复开标签，改为把已有窗口带到前台）
+WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+u32.EnumWindows.argtypes = (WNDENUMPROC, wintypes.LPARAM)
+u32.EnumWindows.restype = wintypes.BOOL
+u32.GetWindowTextW.argtypes = (wintypes.HWND, wintypes.LPWSTR, ctypes.c_int)
+u32.GetWindowTextW.restype = ctypes.c_int
+u32.ShowWindow.argtypes = (wintypes.HWND, ctypes.c_int)
+u32.ShowWindow.restype = wintypes.BOOL
+u32.SetForegroundWindow.argtypes = (wintypes.HWND,)
+u32.SetForegroundWindow.restype = wintypes.BOOL
+u32.IsIconic.argtypes = (wintypes.HWND,)
+u32.IsIconic.restype = wintypes.BOOL
+SW_RESTORE = 9
+
 
 def wndproc(hwnd, msg, wparam, lparam):
     global _last_wheel_log
@@ -2135,12 +2150,69 @@ def set_mode_from_help(mode):
     return set_mode(mode)
 
 
-def open_help():
-    """打开按键说明页。
+# ---------------- 说明页：固定端口 + 单页 ----------------
+# 端口固定后，浏览器里那个页面在程序重启后地址仍然有效（token 也因此要持久化）；
+# 更重要的是「双击托盘看说明」可以据此判断页面是不是已经开着，不再弹第二个标签。
+# 随机端口做不到：每次重启地址都变，浏览器只能新开一个。
+HELP_PORT = 48733
+HELP_ALIVE_WINDOW = 90.0        # 页面心跳有效窗口（后台标签节流到 1 分钟一次）
+HELP_TITLE = "G10S 遥控器按键说明"
 
-    改键页需要回写配置、还要桥接程序代为捕获快捷键，所以说明页改由本机
-    127.0.0.1 的随机端口提供（同源访问，不会有 file:// 的跨域问题）。
-    服务随进程启动/退出，端口不固定，也不对外网监听。
+
+def help_token():
+    """说明页凭据：持久化到 %APPDATA%，重启前后共用一份。"""
+    path = os.path.join(custom_mode.CONFIG_DIR, "help.token")
+    try:
+        with open(path, encoding="utf-8") as f:
+            tok = f.read().strip()
+        if len(tok) == 32:
+            return tok
+    except OSError:
+        pass
+    tok = secrets.token_hex(16)
+    try:
+        os.makedirs(custom_mode.CONFIG_DIR, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(tok)
+    except OSError as e:
+        log("写说明页凭据失败（重启后旧页面会失效）: %r" % (e,))
+    return tok
+
+
+def focus_help_window():
+    """把已经开着的说明页窗口带到前台；没找到返回 False。
+
+    页面在浏览器后台标签里时窗口标题不是说明页标题，这里找不到 ——
+    那种情况只记日志，不再新开标签（宁可让用户自己去浏览器找）。
+    """
+    hit = []
+    buf = ctypes.create_unicode_buffer(512)
+
+    def cb(hwnd, _):
+        u32.GetWindowTextW(hwnd, buf, 512)
+        if HELP_TITLE in buf.value:
+            hit.append(hwnd)
+            return False
+        return True
+
+    try:
+        u32.EnumWindows(WNDENUMPROC(cb), 0)
+    except Exception as e:
+        log("枚举窗口失败: %r" % (e,))
+        return False
+    for hwnd in hit:
+        if u32.IsIconic(hwnd):
+            u32.ShowWindow(hwnd, SW_RESTORE)
+        u32.SetForegroundWindow(hwnd)
+        return True
+    return False
+
+
+def open_help():
+    """打开按键说明页；已经开着就不再新开，改为切到那个窗口。
+
+    改键页需要回写配置、还要桥接程序代为捕获快捷键，所以说明页由本机
+    127.0.0.1 提供（同源访问，不会有 file:// 的跨域问题），不对公网监听。
     """
     global CONTROL
     try:
@@ -2152,9 +2224,18 @@ def open_help():
                 return
             CONTROL = custom_mode.ControlServer(
                 help_path, on_config_saved=apply_custom_config, on_event=log,
-                on_set_mode=set_mode_from_help, on_get_mode=lambda: KEY_MODE)
+                on_set_mode=set_mode_from_help, on_get_mode=lambda: KEY_MODE,
+                port=HELP_PORT, token=help_token())
             CONTROL.start()
+            if CONTROL.port_note:
+                log(CONTROL.port_note)
             log("说明页本机服务已启动：127.0.0.1:%d" % CONTROL.port)
+        if CONTROL.page_alive(HELP_ALIVE_WINDOW):
+            if focus_help_window():
+                log("说明页已开着，已切到该窗口（未新开标签）")
+            else:
+                log("说明页已开着（在浏览器标签里，未新开）")
+            return
         os.startfile("http://127.0.0.1:%d/" % CONTROL.port)
         log("已打开按键说明")
     except Exception as e:

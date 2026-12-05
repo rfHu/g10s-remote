@@ -544,7 +544,9 @@
 <li>新增动作类型「<strong>语音输入</strong>」：麦克风固定用它，按一次开始录音（带光标置入）、再按一次结束（带上屏保护）；快捷键默认 <code>Ctrl+Win</code>，换输入法时改成那个输入法自己的语音快捷键即可，置入与上屏流程不变</li>
 <li>语音进行中按<strong>音量键、播放键</strong>现在也会结束语音，和其他所有按键一致（此前这两个键会「语音继续录 + 顺带执行自己」）</li>
 <li>自定义模式允许改建<strong>音量 + / −</strong>：音量仍会先被系统改一下，程序在按住期间守着按下时的音量、松手后再校验一次，保证回到原值（音量条会闪一下，与静音键表现相同）；<strong>没有改建的音量键完全不受影响</strong>，不读不写</li>
-<li>滚轮间隔统一为 0.15 秒（约每秒 6.7 格）</li></ul></div>
+<li>滚轮间隔统一为 0.15 秒（约每秒 6.7 格）</li>
+<li><strong>说明页只有一份</strong>：端口固定、地址不再每次重启都变；双击托盘图标时若说明页已经开着，只把那个窗口切到前台，不再弹新的标签页（关掉页面后立刻就能重新打开）</li>
+<li>说明页的<strong>自定义按键页重新排版</strong>：电源移到左列最上、静音移到左列最下，左右两列卡片数量接近；麦克风、音量键的卡片顺序调整，连线不再互相交叉；灰色备注统一成一句话的短表述，与其他模式卡片同一口径</li></ul></div>
 <div class="ver-block"><div class="ver-head"><span class="ver-tag">v0.0.5</span><span class="ver-date">2026-12-03</span></div><ul><li><strong>麦克风键按下即录音，同时把光标置入输入框</strong>：大多数应用里（Edge、WorkBuddy、记事本、网页回复框等），按完就能开口，松手后文字直接落在框里，不再丢字</li>
 <li>少数应用（如微信）不对外暴露输入框控件信息，无法置入光标：照常录音，识别结果由输入法放进剪贴板，按 <code>Ctrl+V</code> 贴上即可</li>
 <li>支持更多输入场景：网页里没有 role 的 contenteditable 编辑框、Win11 记事本的编辑区都能置入光标</li>
@@ -584,9 +586,9 @@
 <script>
 window.G10S_TOKEN = "{{SESSION_TOKEN}}";
 window.G10S_SOURCES = [{"id": "vk:0xB3", "label": "播放", "channel": "vk", "code": 179}, {"id": "vk:0xA6", "label": "返回（短按）", "channel": "vk", "code": 166}, {"id": "vk:0xAC", "label": "返回（长按）", "channel": "vk", "code": 172}, {"id": "vk:0x5D", "label": "灯泡", "channel": "vk", "code": 93}, {"id": "vk:0x21", "label": "PgUp", "channel": "vk", "code": 33}, {"id": "vk:0x22", "label": "PgDn", "channel": "vk", "code": 34}, {"id": "vk:0x26", "label": "上", "channel": "vk", "code": 38}, {"id": "vk:0x28", "label": "下", "channel": "vk", "code": 40}, {"id": "vk:0x25", "label": "左", "channel": "vk", "code": 37}, {"id": "vk:0x27", "label": "右", "channel": "vk", "code": 39}, {"id": "vk:0x2E", "label": "DEL", "channel": "vk", "code": 46}, {"id": "consumer:0x41", "label": "OK（飞鼠关）", "channel": "consumer", "code": 65}, {"id": "consumer:0xCF", "label": "麦克风", "channel": "consumer", "code": 207}, {"id": "consumer:0xE9", "label": "音量+", "channel": "consumer", "code": 233}, {"id": "consumer:0xEA", "label": "音量-", "channel": "consumer", "code": 234}, {"id": "mouse:left", "label": "OK（飞鼠开）", "channel": "mouse", "code": 1}];
-window.G10S_CUSTOM_LAYOUT = {"vk:0xB3": {"key": "play", "side": "left", "pos": 16.5, "forceWire": false}, "vk:0xA6": {"key": "ret", "side": "left", "pos": 41.0, "forceWire": false}, "vk:0xAC": {"key": "ret", "side": "left", "pos": 41.0, "forceWire": false}, "vk:0x21": {"key": "pgup", "side": "left", "pos": 48.0, "forceWire": false}, "vk:0x22": {"key": "pgdn", "side": "left", "pos": 55.0, "forceWire": false}, "vk:0x2E": {"key": "del", "side": "left", "pos": 65.0, "forceWire": false}, "vk:0x26": {"key": "up", "side": "right", "pos": 22.0, "forceWire": false}, "vk:0x28": {"key": "down", "side": "left", "pos": 30.5, "forceWire": false}, "vk:0x25": {"key": "left", "side": "left", "pos": 28.5, "forceWire": false}, "vk:0x27": {"key": "right", "side": "right", "pos": 27.0, "forceWire": false}, "consumer:0x41": {"key": "ring", "side": "right", "pos": 29.5, "forceWire": true}, "mouse:left": {"key": "ring", "side": "right", "pos": 32.0, "forceWire": true}, "vk:0x5D": {"key": "lamp", "side": "right", "pos": 41.0, "forceWire": false}, "consumer:0xCF": {"key": "mic", "side": "right", "pos": 54.0, "forceWire": false}, "consumer:0xE9": {"key": "volup", "side": "right", "pos": 48.0, "forceWire": false}, "consumer:0xEA": {"key": "voldn", "side": "right", "pos": 57.0, "forceWire": false}};
-window.G10S_DEFAULTS = {"vk:0xB3": ["播放/暂停", "键盘上的 播放/暂停 键"], "vk:0xA6": ["浏览器后退", "键盘上的 浏览器后退 键"], "vk:0xAC": ["浏览器主页", "键盘上的 浏览器主页 键"], "vk:0x5D": ["菜单键", "键盘上的 菜单键（Apps）"], "vk:0x21": ["PageUp", "键盘上的 PageUp 键"], "vk:0x22": ["PageDown", "键盘上的 PageDown 键"], "vk:0x26": ["↑", "键盘上的 ↑ 键"], "vk:0x28": ["↓", "键盘上的 ↓ 键"], "vk:0x25": ["←", "键盘上的 ← 键"], "vk:0x27": ["→", "键盘上的 → 键"], "vk:0x2E": ["Backspace", "键盘上的 Backspace 键"], "consumer:0x41": ["无", "键盘上无对应键（飞鼠关）"], "consumer:0xCF": ["无", "键盘上无对应键"], "consumer:0xE9": ["音量 +", "未改建：按一下音量增大一格。改建后按住会按系统节奏连发，松手回到原音量"], "consumer:0xEA": ["音量 −", "未改建：按一下音量减小一格。改建后按住会按系统节奏连发，松手回到原音量"], "mouse:left": ["鼠标左键", "鼠标左键"]};
-window.G10S_READONLY = [{"id": "power", "label": "电源", "key": "power", "side": "right", "default": "无", "note": "红外电源键，无键盘事件，不可修改", "pos": 12.0}, {"id": "back", "label": "飞鼠开关", "key": "back", "side": "right", "default": "鼠标开关", "note": "飞鼠硬件开关，无键盘事件，不可修改", "pos": 16.5}, {"id": "mute", "label": "静音", "key": "mute", "side": "right", "default": "切换模式", "note": "模式切换键，不可修改", "pos": 65.0}];
+window.G10S_CUSTOM_LAYOUT = {"vk:0xB3": {"key": "play", "side": "left", "pos": 16.5, "forceWire": false}, "vk:0xA6": {"key": "ret", "side": "left", "pos": 41.0, "forceWire": false}, "vk:0xAC": {"key": "ret", "side": "left", "pos": 41.0, "forceWire": false}, "vk:0x21": {"key": "pgup", "side": "left", "pos": 48.0, "forceWire": false}, "vk:0x22": {"key": "pgdn", "side": "left", "pos": 55.0, "forceWire": false}, "vk:0x2E": {"key": "del", "side": "left", "pos": 65.0, "forceWire": false}, "vk:0x26": {"key": "up", "side": "right", "pos": 22.0, "forceWire": false}, "vk:0x28": {"key": "down", "side": "left", "pos": 30.5, "forceWire": false}, "vk:0x25": {"key": "left", "side": "left", "pos": 28.5, "forceWire": false}, "vk:0x27": {"key": "right", "side": "right", "pos": 27.0, "forceWire": false}, "consumer:0x41": {"key": "ring", "side": "right", "pos": 29.5, "forceWire": true}, "mouse:left": {"key": "ring", "side": "right", "pos": 32.0, "forceWire": true}, "vk:0x5D": {"key": "lamp", "side": "right", "pos": 41.0, "forceWire": false}, "consumer:0xCF": {"key": "mic", "side": "right", "pos": 60.0, "forceWire": false}, "consumer:0xE9": {"key": "volup", "side": "right", "pos": 47.0, "forceWire": false}, "consumer:0xEA": {"key": "voldn", "side": "right", "pos": 52.0, "forceWire": false}};
+window.G10S_DEFAULTS = {"vk:0xB3": ["播放/暂停", "播放 / 暂停键"], "vk:0xA6": ["浏览器后退", "浏览器后退键"], "vk:0xAC": ["浏览器主页", "浏览器主页键"], "vk:0x5D": ["菜单键", "菜单键（Apps）"], "vk:0x21": ["PageUp", "PageUp 键"], "vk:0x22": ["PageDown", "PageDown 键"], "vk:0x26": ["↑", "↑ 键"], "vk:0x28": ["↓", "↓ 键"], "vk:0x25": ["←", "← 键"], "vk:0x27": ["→", "→ 键"], "vk:0x2E": ["Backspace", "Backspace 键"], "consumer:0x41": ["无", "无对应键（飞鼠关）"], "consumer:0xCF": ["无", "无对应键"], "consumer:0xE9": ["音量 +", "音量 +（未改建）"], "consumer:0xEA": ["音量 −", "音量 −（未改建）"], "mouse:left": ["鼠标左键", "鼠标左键"]};
+window.G10S_READONLY = [{"id": "power", "label": "电源", "key": "power", "side": "left", "default": "无", "note": "红外信号，蓝牙连接下无效", "pos": 12.0}, {"id": "back", "label": "飞鼠开关", "key": "back", "side": "right", "default": "鼠标开关", "note": "硬件开关，无键盘事件", "pos": 16.5}, {"id": "mute", "label": "静音", "key": "mute", "side": "left", "default": "切换模式", "note": "切换模式，不动音量", "pos": 68.0}];
 </script>
 <script>
 (function () {
@@ -706,6 +708,13 @@ window.G10S_READONLY = [{"id": "power", "label": "电源", "key": "power", "side
   document.querySelectorAll('nav button').forEach(function (b) {
     b.addEventListener('click', function () { activate(b.dataset.t); });
   });
+  // 深链接：#p4 直接落在自定义按键页（刷新后仍停在原页签，也方便截图核对排版）
+  function fromHash() {
+    var id = (location.hash || '').slice(1);
+    if (id && document.getElementById(id)) activate(id);
+  }
+  window.addEventListener('hashchange', fromHash);
+  fromHash();
 
   // 联系页：点「复制」写入剪贴板（兼容非安全上下文的 file:// 打开方式）
   document.querySelectorAll('.ci-copy').forEach(function (btn) {
@@ -802,6 +811,19 @@ window.G10S_READONLY = [{"id": "power", "label": "电源", "key": "power", "side
   }
   var customReady = !!window.G10S_TOKEN &&
                     window.G10S_TOKEN.indexOf('{{') !== 0;
+  // 说明页唯一性：向本机服务报一次到，之后每 12 秒续一次；关标签时注销。
+  // 托盘双击看说明据「还开着」这个标记决定开新页还是切回原窗口。
+  if (customReady) {
+    var pingAlive = function () {
+      fetch('/api/alive?t=' + encodeURIComponent(window.G10S_TOKEN))
+        .catch(function () {});
+    };
+    pingAlive();
+    setInterval(pingAlive, 12000);
+    window.addEventListener('pagehide', function () {
+      navigator.sendBeacon('/api/bye?t=' + encodeURIComponent(window.G10S_TOKEN));
+    });
+  }
   var cLeft = document.getElementById('customLeft');
   var cRight = document.getElementById('customRight');
   var ctoggle = document.getElementById('customEnabled');
