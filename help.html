@@ -336,7 +336,7 @@
 </head>
 <body>
 <header class="topbar"><div class="topbar-inner">
-  <h1>G10S 遥控器按键说明 <span class="ver">v0.0.6-pre</span></h1>
+  <h1>G10S 遥控器按键说明 <span class="ver">v0.0.6</span></h1>
   <p class="sub">同一批按键在三种模式下做不同的事 · 把鼠标移到卡片上可高亮对应按键</p>
   <nav>
     <button class="on" data-t="p1">模式切换</button>
@@ -555,7 +555,7 @@
   <section id="p6">
     <div class="changelog">
       <p class="lead">按版本倒序记录每次更新，完整历史见仓库的 CHANGELOG.md。</p>
-      <div class="ver-block"><div class="ver-head"><span class="ver-tag">v0.0.6</span><span class="ver-date">2026-12-05</span></div><ul><li><strong>删除「保持按下」开关</strong>：遥控器不需要「锁住快捷键」这种用法 —— 真要按住修饰键再按别的键，直接用键盘更顺手。老配置里的这个字段读到即忽略，其他设置照旧保留</li>
+      <div class="ver-block"><div class="ver-head"><span class="ver-tag">v0.0.6</span><span class="ver-date">2026-12-06</span></div><ul><li><strong>删除「保持按下」开关</strong>：遥控器不需要「锁住快捷键」这种用法 —— 真要按住修饰键再按别的键，直接用键盘更顺手。老配置里的这个字段读到即忽略，其他设置照旧保留</li>
 <li>键盘页按键（方向、DEL、灯泡、PgUp/PgDn）<strong>按住就持续执行、松手即停</strong>，这是设备原本的行为，不需要任何勾选；麦克风、OK、播放、返回每次只发一条信号，按住不会连发</li>
 <li><strong>音量 + / − 改建后按住会连发</strong>：遥控器在消费者页同样只发一条信号，所以由程序按 Windows 键盘的重复节奏（延迟与重复速度取系统设置）替你补发，松手立刻停 —— 例如把音量 − 设成 <code>Ctrl+Z</code>，按住就是连续撤销</li>
 <li><strong>PgUp / PgDn 按住即缩放</strong>：绑定里单独一颗修饰键会自动并到同一条绑定的滚轮/鼠标动作上，<code>Ctrl + 滚轮</code> 的配置不用改就能持续放大缩小</li>
