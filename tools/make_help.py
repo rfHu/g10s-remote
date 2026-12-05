@@ -553,19 +553,23 @@ TPL = """<!DOCTYPE html>
   .lightbox img { max-width:100%; max-height:100%; object-fit:contain;
                   border-radius:12px; box-shadow:0 12px 40px rgba(0,0,0,.4); }
 
-  /* 桥接程序退出后铺在整页上的提示层 */
+  /* 桥接程序退出后铺在整页上的灰色遮罩：压暗底下的页面，明确告诉用户
+     这不是说明页坏了。遮罩半透明，是为了让人还看得出原页面在下面。
+     不加 animation / backdrop-filter：动画在截图与部分浏览器下会让整层
+     停在 opacity 0（实测 computed 为 0），遮罩就成了看不见的透明层。 */
   .gone-mask {
-    position:fixed; inset:0; z-index:120; background:rgba(250,251,252,.97);
+    position:fixed; inset:0; z-index:120; background:rgba(96,102,112,.55);
     display:flex; align-items:center; justify-content:center; padding:24px;
   }
   .gone-box {
-    max-width:420px; text-align:center; background:#fff;
-    border:1px solid var(--line); border-radius:14px; padding:26px 30px;
-    box-shadow:0 10px 34px rgba(27,31,36,.14);
+    max-width:430px; text-align:center; background:#fff;
+    border:1px solid var(--line); border-radius:14px; padding:24px 30px 20px;
+    box-shadow:0 16px 44px rgba(27,31,36,.28);
   }
   .gone-t { font-size:17px; font-weight:650; color:#1f2328; margin-bottom:9px; }
   .gone-p { font-size:13px; color:var(--muted); line-height:1.8; }
   .gone-b { margin-top:18px; padding:7px 20px; font-size:13px; }
+  .gone-hint { margin-top:10px; font-size:12px; color:var(--faint); }
 
   /* ---- 版本日志 ---- */
   .changelog { max-width:760px; margin:0 auto; }
@@ -1007,25 +1011,35 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
   var customReady = !!window.G10S_TOKEN &&
                     window.G10S_TOKEN.indexOf('{{') !== 0;
   // 说明页唯一性 + 退出联动：每 1.5 秒向本机服务报一次到；连续两次收不到回应
-  // 就认定桥接程序已退出。浏览器不允许网页关掉用户自己打开的标签页
-  // （Chrome/Edge 实测：window.close() 被拦，页面照旧活着），所以这里先尽力
-  // 调一次 close，同时铺一层「已退出」提示；程序重新打开后本页会自动恢复。
+  // 就认定桥接程序已退出，铺一层灰色遮罩盖住整页，由用户自己关。
+  // 不要在这里自动 window.close()：标签没有历史记录时脚本能关成功（实测本页
+  // 被直接带走），用户会以为程序崩了。只在用户点按钮时才尝试关闭。
   var ALIVE_INTERVAL = 1500;
   if (customReady) {
     var aliveFail = 0, goneLayer = null;
     var showGone = function () {
       if (goneLayer) return;
-      try { window.close(); } catch (e) {}
+      // 铺遮罩前先回到顶部并锁住滚动：fixed 层在页面已滚动时会被画偏
+      // （实测滚动 158px 时，遮罩顶边出现在视口 130px 处，卡片直接落到屏幕外），
+      // 而这个页面此刻已经断开，回到顶部只是把提示摆正，不影响任何操作。
+      try { window.scrollTo(0, 0); } catch (e) {}
+      try { document.documentElement.style.overflow = 'hidden'; } catch (e) {}
       goneLayer = document.createElement('div');
       goneLayer.className = 'gone-mask';
       goneLayer.innerHTML =
         '<div class="gone-box"><div class="gone-t">桥接程序已退出</div>' +
-        '<div class="gone-p">说明页已经和程序断开。这个标签页可以关掉了；' +
-        '程序重新打开后，这一页会自动恢复。</div>' +
-        '<button type="button" class="gone-b">关闭此页</button></div>';
+        '<div class="gone-p">这不是说明页出错，只是后台的桥接程序已经停止运行。' +
+        '这个标签页可以自己关掉；程序重新打开后，这一页会自动恢复。</div>' +
+        '<button type="button" class="gone-b">关闭此页</button>' +
+        '<div class="gone-hint">也可以按 Ctrl+W 关闭</div></div>';
       document.body.appendChild(goneLayer);
       goneLayer.querySelector('.gone-b').addEventListener('click', function () {
-        window.close();
+        try { window.close(); } catch (e) {}
+        // 有些标签浏览器不让脚本关（history 不止一条），给一句明确指引。
+        setTimeout(function () {
+          var hint = goneLayer && goneLayer.querySelector('.gone-hint');
+          if (hint) hint.textContent = '当前浏览器不允许脚本关闭这个标签，请按 Ctrl+W';
+        }, 500);
       });
     };
     var pingAlive = function () {
