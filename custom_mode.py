@@ -28,6 +28,8 @@ SOURCES = [
     {"id": "vk:0x2E",        "label": "DEL",        "channel": "vk",       "code": 0x2E},
     {"id": "consumer:0x41",  "label": "OK（飞鼠关）", "channel": "consumer", "code": 0x41},
     {"id": "consumer:0xCF",  "label": "麦克风",     "channel": "consumer", "code": 0xCF},
+    {"id": "consumer:0xE9",  "label": "音量+",      "channel": "consumer", "code": 0xE9},
+    {"id": "consumer:0xEA",  "label": "音量-",      "channel": "consumer", "code": 0xEA},
     {"id": "mouse:left",     "label": "OK（飞鼠开）", "channel": "mouse",    "code": 0x01},
 ]
 SOURCE_BY_ID = {s["id"]: s for s in SOURCES}
@@ -40,8 +42,13 @@ MOD_VKS = {VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN,
 CANONICAL_MODS = (VK_CONTROL, VK_SHIFT, VK_MENU, VK_LWIN)  # 输出顺序固定
 MOD_LABEL = {VK_CONTROL: "Ctrl", VK_SHIFT: "Shift", VK_MENU: "Alt", VK_LWIN: "Win"}
 MOUSE_BUTTONS = {"left": "鼠标左键", "right": "鼠标右键", "middle": "鼠标中键"}
-# 静音、音量键按需求不参与改键；作为目标也要挡住，免得从后门绕过去。
+# 静音、音量键可以作为「源键」改建（音量加减 v0.0.6 起放开），
+# 但仍不能作为「目标键」：把动作配成音量 + 会和驱动程序自己的音量变化打架。
 FORBIDDEN_TARGETS = {0xAD, 0xAE, 0xAF}
+VOICE_KIND = "voice"
+# 语音快捷键不能落在这些 VK 上：它们都是遥控器的源键，注入出去会被自己的钩子
+# 再拦一次，形成自我触发（自定义模式的源键都在键盘页）。
+SOURCE_VK_CODES = {s["code"] for s in SOURCES if s["channel"] == "vk"}
 
 VK_NAME = {
     0x08: "Backspace", 0x09: "Tab", 0x0D: "Enter", 0x13: "Pause",
@@ -102,6 +109,9 @@ def format_action(action):
     """动作 -> 给用户看的名字，配置和执行日志共用。"""
     mods = [MOD_LABEL[m] for m in CANONICAL_MODS if m in action.get("mods", [])]
     kind = action.get("kind")
+    if kind == "voice":
+        # 语音显示的永远是它要注入的那套组合，例如 Ctrl+Win
+        return format_combo(list(action.get("mods") or []), int(action.get("vk", 0)))
     if kind == "key":
         vk = action.get("vk", 0)
         tail = VK_NAME.get(vk, "0x%02X" % vk)
@@ -141,6 +151,22 @@ def normalize_action(raw):
             if button not in MOUSE_BUTTONS:
                 return None
             action = {"kind": "button", "mods": mods, "button": button}
+        elif kind == "voice":
+            # 语音输入：目标就是输入法自己的语音快捷键，默认 Ctrl+Win。
+            # 规则与快捷键捕获一致：0–2 个修饰键 + 1 个主键。
+            vk = int(raw.get("vk", 0))
+            canon = normalize_mod(vk)
+            if canon:
+                vk = canon
+            if vk <= 0 or vk in FORBIDDEN_TARGETS:
+                return None
+            if vk in SOURCE_VK_CODES:
+                # 注入了自己会拦的键，会形成「按一下→再触发一次」的死循环
+                return None
+            mods = [m for m in mods if m != vk]
+            if len(mods) > 2:
+                return None
+            action = {"kind": "voice", "mods": mods, "vk": vk}
         else:
             return None
     except (TypeError, ValueError):
@@ -158,6 +184,21 @@ CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 def default_config():
     # 默认关闭：里面还没有任何用户设定，不能悄悄接管快捷切换，必须用户主动开启。
     return {"schema": 1, "custom_enabled": False, "bindings": {}}
+
+
+def _migrate_win_combo(action):
+    """老配置里「Ctrl+Win」的普通键盘动作自动转成语音输入。
+
+    v0.0.5 的行为是：任何配成 Ctrl+Win 的键都被当成语音键（靠目标组合去猜）。
+    v0.0.6 起语音是显式的动作类型，但老配置必须保持原样生效，所以在这里迁移。
+    """
+    if action is None or action.get("kind") != "key":
+        return action
+    keys = {normalize_mod(k) or k
+            for k in tuple(action.get("mods") or ()) + (action.get("vk", 0),)}
+    if keys != {VK_CONTROL, VK_LWIN}:
+        return action
+    return normalize_action({"kind": "voice", "mods": [VK_CONTROL], "vk": VK_LWIN}) or action
 
 
 def normalize_config(raw):
@@ -181,13 +222,15 @@ def normalize_config(raw):
                                            "mods": entry.get("mods"),
                                            "vk": entry.get("vk", 0)})
                 actions = [legacy] if legacy else []
+            actions = [a for a in (_migrate_win_combo(x) for x in actions) if a]
             if not actions:
                 continue
             note = entry.get("note")
+            # hold 字段（v0.0.5 的「保持按下」）从 v0.0.6 起彻底不再支持：
+            # 读到即丢弃，不报错、也不写回配置文件的其他内容。
             binding = {
                 "actions": actions,
                 "label": " / ".join(a["label"] for a in actions),
-                "hold": bool(entry.get("hold", False)),
                 "note": str(note)[:80] if note is not None else "",
             }
             key_action = next((a for a in actions if a["kind"] == "key"), None)
@@ -218,30 +261,64 @@ def save_config(cfg):
 
 
 def build_tables(cfg):
-    """把配置转成 bridge.py 的 action 元组：{源键: (kind, target, 文案[, 源ID])}。
+    """把配置转成 bridge.py 的 action 元组：{源键: (kind, target, 文案)}。
 
-    hold=True 的绑定用 kind="hold"，第 4 项是源键 ID，供保持状态判断「同键再按」。
+    两条规则：
+
+    - **包裹**：绑定里单独一颗修饰键（Ctrl/Shift/Alt/Win），且同一条绑定还有其他
+      动作时，它被当作「包裹用」——跳过不生成，VK 并进其余动作的修饰键。
+      于是 `PgUp = [Ctrl, 滚轮]` 不用改配置，运行时等于「滚轮带 Ctrl」，按住即缩放。
+      整条绑定只有这一颗修饰键时不合并，仍按「敲一下」处理。
+    - **语音**：`kind="voice"` 生成 voice 动作，由语音状态机注入（不带 MAGIC_EXTRA）。
     """
     vk_table, consumer_table, mouse_table = {}, {}, {}
     for src_id, entry in cfg.get("bindings", {}).items():
         src = SOURCE_BY_ID.get(src_id)
         if src is None:
             continue
-        sub_actions = []
-        for action in entry.get("actions", []):
-            mods = tuple(action.get("mods") or [])
-            label = "%s → %s" % (src["label"], action.get("label") or action.get("kind"))
-            if action["kind"] == "key":
-                if entry.get("hold"):
-                    sub_actions.append(("hold", (mods, action["vk"]),
-                                        label + "（保持按下）", src_id))
+        raw_actions = [a for a in entry.get("actions", []) if isinstance(a, dict)]
+        wrappers, rest = [], []
+        if len(raw_actions) > 1:
+            for a in raw_actions:
+                if a.get("kind") == "key" and normalize_mod(a.get("vk", 0)):
+                    wrappers.append(a)
                 else:
-                    sub_actions.append(("chord", (mods, action["vk"]), label))
+                    rest.append(a)
+            if not rest:          # 只有修饰键的绑定：都按「敲一下」处理
+                wrappers, rest = [], list(raw_actions)
+        else:
+            rest = list(raw_actions)
+
+        wrap_mods = []
+        for w in wrappers:
+            for m in (w.get("mods") or []):
+                if m not in wrap_mods:
+                    wrap_mods.append(m)
+            canon = normalize_mod(w["vk"])
+            if canon and canon not in wrap_mods:
+                wrap_mods.append(canon)
+
+        sub_actions = []
+        for action in rest:
+            mods = list(action.get("mods") or [])
+            for m in wrap_mods:
+                if m not in mods:
+                    mods.append(m)
+            mods = normalize_mods(mods) if mods else []
+            label = action.get("label") or action.get("kind")
+            if wrap_mods:
+                shown = dict(action)
+                shown["mods"] = mods
+                label = format_action(shown)
+            text = "%s → %s" % (src["label"], label)
+            if action["kind"] == "key":
+                sub_actions.append(("chord", (tuple(mods), action["vk"]), text))
             elif action["kind"] == "wheel":
-                # 带上源键 ID：按住期间要靠它认出「这是同一次按住的重复」。
-                sub_actions.append(("wheel", (mods, action["delta"]), label, src_id))
+                sub_actions.append(("wheel", (tuple(mods), action["delta"]), text))
             elif action["kind"] == "button":
-                sub_actions.append(("button", (mods, action["button"]), label, src_id))
+                sub_actions.append(("button", (tuple(mods), action["button"]), text))
+            elif action["kind"] == "voice":
+                sub_actions.append(("voice", (tuple(mods), action["vk"]), text))
         if not sub_actions:
             continue
         action = (sub_actions[0] if len(sub_actions) == 1
@@ -253,28 +330,6 @@ def build_tables(cfg):
         else:
             mouse_table[src["code"]] = action
     return vk_table, consumer_table, mouse_table
-
-
-def hold_sources(cfg):
-    """当前配置了保持按下的源键 ID 集合。"""
-    return {sid for sid, e in cfg.get("bindings", {}).items() if e.get("hold")}
-
-
-def hold_vk_codes(cfg):
-    """勾了保持按下、且走键盘页的源键 VK 集合。
-
-    只有这些键才需要「松开」通知：键盘页按住时系统每约 30ms 发一次按下、
-    松手时发一次松开；消费者页（麦克风等）按下约 100ms 就归零、之后静默，
-    根本等不到松开，所以不能进这个集合。
-    """
-    codes = set()
-    for sid, entry in cfg.get("bindings", {}).items():
-        if not entry.get("hold"):
-            continue
-        src = SOURCE_BY_ID.get(sid)
-        if src is not None and src["channel"] == "vk":
-            codes.add(src["code"])
-    return codes
 
 
 # ---------------- 快捷键捕获 ----------------

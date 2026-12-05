@@ -89,6 +89,8 @@ CUSTOM_LAYOUT = {
     "mouse:left":    ("ring",    "right"),
     "vk:0x5D":       ("lamp",    "right"),
     "consumer:0xCF": ("mic",     "right"),
+    "consumer:0xE9": ("volup",   "right"),
+    "consumer:0xEA": ("voldn",   "right"),
 }
 
 
@@ -100,6 +102,8 @@ CUSTOM_POS_OVERRIDE = {
     "vk:0x27": KEY["ring"][1] - 0.5,  # 右，排在 OK 前面
     "consumer:0x41": KEY["right"][1] + 0.5,  # OK（飞鼠关），排在右方向键后面
     "mouse:left": 32.0,                     # OK（飞鼠开），排在飞鼠关后面
+    "consumer:0xE9": 48.0,                  # 音量+，显示在麦克风上面
+    "consumer:0xEA": 57.0,                  # 音量−，排在麦克风后面
 }
 CUSTOM_FORCE_WIRE = {"consumer:0x41", "mouse:left"}  # 两张 OK 共用中心锚点，都要画线
 
@@ -167,6 +171,8 @@ CUSTOM_DEFAULTS = {
     "vk:0x2E":       ("Backspace", "键盘上的 Backspace 键"),
     "consumer:0x41": ("无", "键盘上无对应键（飞鼠关）"),
     "consumer:0xCF": ("无", "键盘上无对应键"),
+    "consumer:0xE9": ("音量 +", "未改建：按一下音量增大一格"),
+    "consumer:0xEA": ("音量 −", "未改建：按一下音量减小一格"),
     "mouse:left":    ("鼠标左键", "鼠标左键"),
 }
 
@@ -176,8 +182,6 @@ CUSTOM_READONLY = [
      "default": "无",        "note": "红外电源键，无键盘事件，不可修改"},
     {"id": "back",    "label": "飞鼠开关",    "key": "back",    "side": "right",
      "default": "鼠标开关",   "note": "飞鼠硬件开关，无键盘事件，不可修改"},
-    {"id": "volpair", "label": "VOL + / −",   "key": "volpair", "side": "right",
-     "default": "音量 + / −", "note": "系统音量键，暂不允许修改"},
     {"id": "mute",    "label": "静音",        "key": "mute",    "side": "right",
      "default": "切换模式",   "note": "模式切换键，不可修改"},
 ]
@@ -405,8 +409,6 @@ TPL = """<!DOCTYPE html>
   .mouse-sel.active { border-color:#6D28D9; color:#6D28D9; font-weight:600; }
   .custom-card.default .combo-del { display:none; }
   .custom-card .note { padding:5px 8px; font-size:12px; }
-  .custom-card .hold-row { margin-top:6px; font-size:11.5px; }
-  .custom-card .hold-row.off { opacity:.45; }
   .custom-card .v { display:none; }   /* 默认功能不写在右上角，改过之后会对不上 */
   .custom-card .note::placeholder { color:#9aa1a9; }
   .custom-card.readonly .d { color:#9aa1a9; font-size:11.5px; margin-top:6px; }
@@ -469,9 +471,6 @@ TPL = """<!DOCTYPE html>
     font:inherit; font-size:12.5px; color:var(--ink); background:#fff;
   }
   .note:focus, .combo:focus { outline:none; border-color:#7C3AED; }
-  .hold-row { display:flex; align-items:center; gap:6px; margin-top:9px;
-              color:var(--muted); font-size:12px; cursor:pointer; user-select:none; }
-  .hold-row input { accent-color:#7C3AED; margin:0; cursor:pointer; }
   .custom-status { max-width:860px; margin:12px auto 0; min-height:20px;
                    color:#7C3AED; font-size:12.5px; }
   .custom-empty { max-width:860px; margin:12px auto 0; color:var(--faint); font-size:12.5px; }
@@ -676,7 +675,7 @@ TPL = """<!DOCTYPE html>
       <svg class="wires" aria-hidden="true"></svg>
     </div>
     <div class="custom-status" id="customStatus"></div>
-    <p class="foot">灰色卡片显示出厂默认行为；不可改的按钮也一并列出，标题已注明。未设置的按键在自定义模式下保持原生行为。勾选「保持按下」后：按住该键就持续执行右侧动作，松手即停；按住期间按其他任何键只松开、那个键本身不执行。麦克风、OK、播放、返回这几个键遥控器不报告松手，仍是按一次开始、再按一次结束。</p>
+    <p class="foot">灰色卡片显示出厂默认行为；不可改的按钮也一并列出，标题已注明。未设置的按键在自定义模式下保持原生行为。键盘上的键（方向、DEL、灯泡、PgUp/PgDn）按住就会持续执行右侧动作、松手即停；麦克风、OK、播放、返回、音量这几个键遥控器每次只发一条信号，按住不会连发。动作类型选「语音输入」时，按一次开始录音、再按一次结束，期间按遥控器上任何其他键都会收尾。音量 + / − 改建后，系统仍会先改一格音量，程序随即把它写回原值（音量条会闪一下）。</p>
   </section>
 
   <section id="p5">
@@ -953,7 +952,9 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
     return document.querySelectorAll('#customLeft .custom-card, #customRight .custom-card');
   }
 
-  var HOLD_TIP = '勾选后：按住这个键就一直执行右侧动作，松手即停（方向、DEL、灯泡、PgUp、PgDn 这类键盘键）。麦克风、OK、播放、返回这几个键遥控器不发「松手」信号，只能按一次开始、再按一次结束。按住期间按其他任何键只会松手，那个键本身不执行。';
+  var VOICE_TIP = '语音输入：按一次开始录音（自动把光标置入输入框），再按一次结束。' +
+                  '中间按遥控器上任何其他键都会收尾。快捷键默认 Ctrl+Win，' +
+                  '换了输入法就改成那个输入法自己的语音快捷键。';
 
   function makeCards(cfg) {
     [cLeft, cRight].forEach(function (side) { side.innerHTML = ''; });
@@ -964,17 +965,21 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
       var b = (cfg.bindings || {})[s.id] || {};
       var def = (window.G10S_DEFAULTS || {})[s.id] || ['未设置', ''];
       var acts = b.actions || (b.vk ? [{kind:'key', mods:b.mods || [], vk:b.vk}] : []);
-      var keyAct = null, mouseAct = null;
+      var keyAct = null, mouseAct = null, voiceAct = null;
       acts.forEach(function (a) {
         if (a.kind === 'key') keyAct = a;
+        else if (a.kind === 'voice') voiceAct = a;
         else if (a.kind === 'wheel' || a.kind === 'button') mouseAct = a;
       });
+      var combAct = keyAct || voiceAct;   // 捕获按钮上显示的那一个（语音也是它）
+      var isVoice = !!voiceAct;
       var card = document.createElement('div');
-      card.className = 'card custom-card' + ((keyAct || mouseAct) ? '' : ' default');
+      card.className = 'card custom-card' + ((combAct || mouseAct) ? '' : ' default');
       card.dataset.id = s.id;
       card.dataset.key = layout.key;
       card.dataset.pos = layout.pos;
-      card.dataset.kind = (keyAct || mouseAct) ? 'on' : 'off';
+      card.dataset.kind = (combAct || mouseAct) ? 'on' : 'off';
+      card.dataset.voice = isVoice ? '1' : '';
       card.dataset.mouseKind = mouseAct ? mouseAct.kind : '';
       card.dataset.delta = mouseAct && mouseAct.kind === 'wheel' ? mouseAct.delta : '';
       card.dataset.button = mouseAct && mouseAct.kind === 'button' ? mouseAct.button : '';
@@ -991,7 +996,7 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
       var k = document.createElement('span');
       k.className = 'k'; k.textContent = s.label;
       var v = document.createElement('span');
-      v.className = 'v'; v.textContent = keyAct ? (keyAct.label || keyAct.vk) : def[0];
+      v.className = 'v'; v.textContent = combAct ? (combAct.label || combAct.vk) : def[0];
       r1.appendChild(k); r1.appendChild(v);
       card.appendChild(r1);
       var actions = document.createElement('div');
@@ -1000,14 +1005,17 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
       capRow.className = 'capture-row';
       var btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'combo' + (keyAct ? ' set' : '');
-      btn.dataset.vk = keyAct ? keyAct.vk : '';
-      btn.dataset.mods = JSON.stringify(keyAct ? (keyAct.mods || []) : []);
-      btn.textContent = keyAct ? (keyAct.label || keyAct.vk) : '点击捕获快捷键';
+      btn.className = 'combo' + (combAct ? ' set' : '');
+      btn.dataset.vk = combAct ? combAct.vk : '';
+      btn.dataset.mods = JSON.stringify(combAct ? (combAct.mods || []) : []);
+      btn.textContent = combAct ? (combAct.label || combAct.vk) : '点击捕获快捷键';
       var mouseSel = document.createElement('select');
-      mouseSel.className = 'mouse-sel' + (mouseAct ? ' active' : '');
-      mouseSel.setAttribute('aria-label', '鼠标动作');
-      mouseSel.innerHTML = '<option value="">鼠标空</option>' +
+      mouseSel.className = 'mouse-sel' + ((mouseAct || isVoice) ? ' active' : '');
+      mouseSel.setAttribute('aria-label', '动作类型');
+      mouseSel.title = '动作类型：除了鼠标，还能选「语音输入」';
+      mouseSel.innerHTML = '<option value="">不设置</option>' +
+        '<optgroup label="语音">' +
+        '<option value="voice">语音输入</option></optgroup>' +
         '<optgroup label="鼠标按键">' +
         '<option value="button:left">鼠标左键</option>' +
         '<option value="button:right">鼠标右键</option>' +
@@ -1015,7 +1023,9 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
         '<optgroup label="滚轮操作">' +
         '<option value="wheel:120">滚轮向上</option>' +
         '<option value="wheel:-120">滚轮向下</option></optgroup>';
-      if (mouseAct && mouseAct.kind === 'wheel') {
+      if (isVoice) {
+        mouseSel.value = 'voice';
+      } else if (mouseAct && mouseAct.kind === 'wheel') {
         mouseSel.value = 'wheel:' + mouseAct.delta;
       } else if (mouseAct) {
         mouseSel.value = 'button:' + mouseAct.button;
@@ -1023,18 +1033,26 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
       mouseSel.addEventListener('change', function () {
         var val = mouseSel.value;
         card.dataset.mouseKind = ''; card.dataset.delta = ''; card.dataset.button = '';
-        if (val.indexOf('wheel:') === 0) {
+        card.dataset.voice = '';
+        if (val === 'voice') {
+          card.dataset.voice = '1';
+          // 语音需要一个快捷键才有意义：没设过就默认 Ctrl+Win（以前的写死值）
+          if (!btn.dataset.vk) {
+            btn.dataset.vk = '91'; btn.dataset.mods = '[17]';
+            btn.textContent = 'Ctrl+Win'; btn.classList.add('set');
+            card.querySelector('.v').textContent = 'Ctrl+Win';
+          }
+        } else if (val.indexOf('wheel:') === 0) {
           card.dataset.mouseKind = 'wheel';
           card.dataset.delta = val.split(':')[1];
         } else if (val.indexOf('button:') === 0) {
           card.dataset.mouseKind = 'button';
           card.dataset.button = val.split(':')[1];
         }
-        mouseSel.classList.toggle('active', !!card.dataset.mouseKind);
+        mouseSel.classList.toggle('active', !!(card.dataset.mouseKind || card.dataset.voice));
         card.classList.toggle('default', !btn.dataset.vk && !card.dataset.mouseKind);
         card.dataset.kind = (btn.dataset.vk || card.dataset.mouseKind) ? 'on' : 'off';
-        updateHoldState(card);
-        autoSave('鼠标动作已自动保存');
+        autoSave(card.dataset.voice ? '已改为语音输入' : '动作类型已自动保存');
       });
       var del = document.createElement('button');
       del.type = 'button'; del.className = 'combo-del'; del.textContent = '×';
@@ -1059,19 +1077,10 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
         clearTimeout(noteTimer);
         noteTimer = setTimeout(function () { autoSave('备注已自动保存'); }, 400);
       });
-      var holdRow = document.createElement('label');
-      holdRow.className = 'hold-row';
-      holdRow.title = HOLD_TIP;
-      var hold = document.createElement('input');
-      hold.type = 'checkbox'; hold.className = 'hold-toggle'; hold.checked = !!b.hold;
-      hold.title = HOLD_TIP;
-      hold.addEventListener('change', function () { autoSave('保持按下设置已自动保存'); });
-      holdRow.appendChild(hold);
-      holdRow.appendChild(document.createTextNode('保持按下'));
-      actions.appendChild(capRow); actions.appendChild(note); actions.appendChild(holdRow);
+      actions.appendChild(capRow); actions.appendChild(note);
       card.appendChild(actions);
       btn.addEventListener('click', function () { startCapture(s.id, btn, card); });
-      updateHoldState(card);
+      btn.title = isVoice ? VOICE_TIP : '点击后按键盘上的快捷键';
       (layout.side === 'right' ? cRight : cLeft).appendChild(card);
     });
     (window.G10S_READONLY || []).forEach(function (r) {
@@ -1101,21 +1110,22 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
       var btn = card.querySelector('.combo');
       if (!btn) return;
       var acts = [];
+      var isVoice = card.dataset.voice === '1';
       if (btn.dataset.vk) {
-        acts.push({kind:'key', mods:JSON.parse(btn.dataset.mods || '[]'),
+        acts.push({kind: isVoice ? 'voice' : 'key',
+                   mods:JSON.parse(btn.dataset.mods || '[]'),
                    vk:parseInt(btn.dataset.vk, 10)});
       }
-      if (card.dataset.mouseKind === 'wheel' && card.dataset.delta) {
+      if (!isVoice && card.dataset.mouseKind === 'wheel' && card.dataset.delta) {
         acts.push({kind:'wheel', mods:JSON.parse(btn.dataset.mods || '[]'),
                    delta:parseInt(card.dataset.delta, 10)});
-      } else if (card.dataset.mouseKind === 'button' && card.dataset.button) {
+      } else if (!isVoice && card.dataset.mouseKind === 'button' && card.dataset.button) {
         acts.push({kind:'button', mods:JSON.parse(btn.dataset.mods || '[]'),
                    button:card.dataset.button});
       }
       if (!acts.length) return;
       bindings[card.dataset.id] = {
         actions: acts,
-        hold: card.querySelector('.hold-toggle').checked,
         note: card.querySelector('.note').value
       };
     });
@@ -1127,15 +1137,6 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
     }).catch(function (e) { cstatus('自动保存失败：' + e.message, true); });
   }
 
-  function updateHoldState(card) {
-    var btn = card.querySelector('.combo');
-    var hold = card.querySelector('.hold-toggle');
-    if (!btn || !hold) return;
-    var hasKey = !!btn.dataset.vk;
-    hold.disabled = !hasKey;
-    card.querySelector('.hold-row').classList.toggle('off', !hasKey);
-  }
-
   function clearMapping(card) {
     var btn = card.querySelector('.combo');
     if (!btn) return;
@@ -1143,6 +1144,7 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
     btn.dataset.mods = '[]';
     btn.textContent = '点击捕获快捷键';
     btn.classList.remove('set');
+    card.dataset.voice = '';
     card.dataset.mouseKind = ''; card.dataset.delta = ''; card.dataset.button = '';
     var sel = card.querySelector('.mouse-sel');
     if (sel) { sel.value = ''; sel.classList.remove('active'); }
@@ -1151,8 +1153,6 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
     card.querySelector('.v').textContent = card.dataset.defaultLabel || '';
     card.querySelector('.note').value = '';
     card.querySelector('.note').placeholder = card.dataset.defaultNote || '';
-    card.querySelector('.hold-toggle').checked = false;
-    updateHoldState(card);
     autoSave('已去掉该按键的映射');
   }
   function endCaptureUI(card, restoreLabel) {
@@ -1190,7 +1190,6 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
             card.classList.remove('default');
             card.dataset.kind = 'on';
             card.querySelector('.v').textContent = res.combo.label;
-            updateHoldState(card);
             cstatus('已捕获 ' + res.combo.label + '，已自动保存');
             autoSave('已捕获 ' + res.combo.label + '，已自动保存');
           } else if (res.state === 'timeout') {
@@ -1228,6 +1227,7 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
         if (!b) return;
         b.dataset.vk = ''; b.dataset.mods = '[]';
         b.textContent = '点击捕获快捷键'; b.classList.remove('set');
+        card.dataset.voice = '';
         card.dataset.mouseKind = ''; card.dataset.delta = ''; card.dataset.button = '';
         var sel = card.querySelector('.mouse-sel');
         if (sel) { sel.value = ''; sel.classList.remove('active'); }
@@ -1236,8 +1236,7 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
         card.querySelector('.v').textContent = card.dataset.defaultLabel || '未设置';
         card.querySelector('.note').value = '';
         card.querySelector('.note').placeholder = card.dataset.defaultNote || '';
-        card.querySelector('.hold-toggle').checked = false;
-        updateHoldState(card);
+
       });
       cstatus('已清空，正在自动保存');
       autoSave('已清空并自动保存');

@@ -54,7 +54,6 @@ RIDEV_NOLEGACY = 0x00000004   # 不让系统为该集合生成传统键鼠事件
 MAGIC_EXTRA = 0x47475331      # "GGS1"：给我们自己 SendInput 出来的事件打的标记
 WM_INPUT = 0x00FF
 WM_APP_KEYMAP = 0x8001        # 钩子把「命中的按键」转发给消息循环处理
-WM_APP_HOLD_UP = 0x8003       # 钩子把「保持按下键的松开」转发给消息循环
 WM_TRAYICON = 0x8002          # 托盘图标的回调消息
 WM_TIMER = 0x0113             # 定时器（用于区分托盘单击与双击）
 WM_COMMAND_ = 0x0111
@@ -72,7 +71,6 @@ MF_GRAYED = 0x0002               # 置灰且不可点（自定义模式未开启
 # 这段时间内没有第二次点击才算单击。双击时间由系统决定（默认 500ms），
 # 350ms 足以区分，又不会让单击感觉拖沓。
 TIMER_SINGLE_CLICK = 1
-TIMER_HOLD_WATCH = 2          # 保持按下的兜底：迟迟收不到松开就自己释放
 _PENDING_CLICK = False
 AUTOSTART_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_NAME = "G10S-Remote"
@@ -122,15 +120,13 @@ MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP = 0x0002, 0x0004
 MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP = 0x0008, 0x0010
 MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP = 0x0020, 0x0040
 WHEEL_DELTA = 120
-WHEEL_MIN_INTERVAL = 0.09     # 滚轮最小间隔，防止按住时滚得飞快
-HOLD_WHEEL_INTERVAL = 0.15    # 按住期间重复滚轮的间隔：比手动连点慢，免得一按就缩到底
+WHEEL_MIN_INTERVAL = 0.15     # 滚轮最小间隔：按住时系统约 30 次/秒地催，不节流会缩到底
 MODE_ORDER = ("edit", "watch", "custom")
 MODE_LABEL = {"edit": "对话模式", "watch": "观看模式", "custom": "自定义模式"}
 KEY_MODE = "edit"             # edit=对话；watch=观看；custom=按用户配置自行改键
 CUSTOM_CFG = custom_mode.default_config()   # 启动时由 load_config() 覆盖
 CUSTOM_CONSUMER_ACTIONS = {}                # consumer usage -> action（OK / 麦克风）
 CUSTOM_MOUSE_ACTIONS = {}                   # 鼠标左键 -> action（飞鼠开时的 OK）
-HOLD_VK_CODES = set()                       # 勾了保持按下、走键盘页的源键 VK（钩子认松开用）
 CONTROL = None                              # 说明页的本机控制服务
 VK_RETURN = 0x0D
 VK_ESCAPE = 0x1B
@@ -138,8 +134,8 @@ VK_ESCAPE = 0x1B
 # 只看到扫描码、认不出是哪个键
 EXTENDED_VKS = {VK_BROWSER_BACK, VK_BROWSER_HOME, VK_MEDIA_PLAY_PAUSE,
                 VK_PRIOR, VK_NEXT, VK_INSERT}
-# 保持按下时 Win/右修饰键也必须带 EXTENDEDKEY，否则目标程序认不出
-HOLD_EXTENDED_VKS = EXTENDED_VKS | {VK_LWIN, VK_RWIN, 0xA1, 0xA3, 0xA5}
+# 注入修饰键时 Win/右修饰键也必须带 EXTENDEDKEY，否则目标程序认不出
+MOD_EXTENDED_VKS = EXTENDED_VKS | {VK_LWIN, VK_RWIN, 0xA1, 0xA3, 0xA5}
 
 USAGE_PLAY_PAUSE = 0x00CD
 USAGE_VOICE = 0x00CF
@@ -352,12 +348,12 @@ _last_wheel = 0.0
 _last_wheel_log = 0.0
 
 
-def tap_wheel(delta, min_gap=None):
-    """发一格鼠标滚轮。带间隔节流：方向键按住会以约 30 次/秒重复，
+def tap_wheel(delta):
+    """发一格鼠标滚轮。带间隔节流：键盘页按键按住会以约 30 次/秒重复，
     不节流的话滚屏会快到无法阅读。"""
     global _last_wheel
     now = time.time()
-    if now - _last_wheel < (min_gap or WHEEL_MIN_INTERVAL):
+    if now - _last_wheel < WHEEL_MIN_INTERVAL:
         return False
     _last_wheel = now
     i = INPUT()
@@ -373,9 +369,9 @@ def tap_wheel(delta, min_gap=None):
     return True
 
 
-def wheel_ready(min_gap=None):
+def wheel_ready():
     """节流判断放在按修饰键之前：不该滚的这一次不要白按/白松 Shift。"""
-    return time.time() - _last_wheel >= (min_gap or WHEEL_MIN_INTERVAL)
+    return time.time() - _last_wheel >= WHEEL_MIN_INTERVAL
 
 
 def tap_mouse(button):
@@ -407,7 +403,7 @@ def press_action_mods(mods):
     for m in mods:
         if u32.GetKeyState(m) & 0x8000:
             continue                    # 用户手上按着，不要替他松开
-        _send(m, ext=m in HOLD_EXTENDED_VKS, extra=MAGIC_EXTRA)
+        _send(m, ext=m in MOD_EXTENDED_VKS, extra=MAGIC_EXTRA)
         injected.append(m)
         time.sleep(0.012)
     return injected
@@ -415,7 +411,7 @@ def press_action_mods(mods):
 
 def release_action_mods(injected):
     for m in reversed(injected):
-        _send(m, up=True, ext=m in HOLD_EXTENDED_VKS, extra=MAGIC_EXTRA)
+        _send(m, up=True, ext=m in MOD_EXTENDED_VKS, extra=MAGIC_EXTRA)
         time.sleep(0.008)
 
 
@@ -431,15 +427,11 @@ def install_custom_actions(cfg):
     CUSTOM_CONSUMER_ACTIONS.update(consumer_table)
     CUSTOM_MOUSE_ACTIONS.clear()
     CUSTOM_MOUSE_ACTIONS.update(mouse_table)
-    HOLD_VK_CODES.clear()
-    HOLD_VK_CODES.update(custom_mode.hold_vk_codes(CUSTOM_CFG))
 
 
 def apply_custom_config(cfg):
     """说明页保存配置后的回调：热更新映射，并处理「关掉开关时人还在自定义模式」。"""
     install_custom_actions(cfg)
-    if HELD.active and HELD.source not in custom_mode.hold_sources(CUSTOM_CFG):
-        HELD.release("配置已更改")
     if not CUSTOM_CFG.get("custom_enabled") and KEY_MODE == "custom":
         set_mode("edit")
     else:
@@ -449,24 +441,16 @@ def apply_custom_config(cfg):
            len(CUSTOM_CFG.get("bindings", {}))))
 
 
-def _voice_combo(mods, main_vk):
-    """目标按键是不是「Ctrl+Win」这个语音组合（修饰键变体也算）。
-
-    自定义模式里把某个键配成 Ctrl+Win，唯一目的是语音输入，但它不能走 HELD：
-    HELD 注入时带 MAGIC_EXTRA，而微信输入法不认带标记的按键（见 Voice.press
-    里的注释）。所以这类绑定统一交给 VOICE 状态机 —— 顺带也拿到了自动置入。
-    """
-    keys = {custom_mode.normalize_mod(k) or k for k in (tuple(mods) + (main_vk,))}
-    return keys == {VK_CONTROL, VK_LWIN}
-
-
 def run_action(act):
-    """钩子与 Raw Input 共用的动作执行口，只在消息循环线程调用。"""
-    if len(act) == 4:
-        kind, target, text, src_id = act
-    else:
-        kind, target, text = act
-        src_id = None
+    """钩子与 Raw Input 共用的动作执行口，只在消息循环线程调用。
+
+    动作元组固定三项：(kind, target, 文案)。
+
+    「按住持续」不在这里做任何状态管理：键盘页按键被按住时，系统每约 30ms
+    就发一条「按下」，每次照常执行一遍动作即可；松手后事件停止，动作自然停。
+    v0.0.5 的「保持按下」锁存机制在 0.0.6 里整个删掉了。
+    """
+    kind, target, text = act
     if kind == "multi":
         for sub in target:
             run_action(sub)
@@ -476,58 +460,30 @@ def run_action(act):
     elif kind == "toggle_mode":
         toggle_mode()
         return
-    elif kind == "hold":
+    elif kind == "voice":
+        # 语音输入：点一次开始、再点一次结束。注入走 Voice 自己的路径，
+        # 不带 MAGIC_EXTRA（输入法不认带标记的注入事件）。
         mods, main_vk = target
-        if _voice_combo(mods, main_vk):
-            # 走 VOICE 而不是 HELD：HELD 的注入带 MAGIC_EXTRA，输入法不认，
-            # 表现为「配了语音键但按下去没反应」。
-            if VOICE.held:
-                VOICE.release("再次按下")
-            else:
-                voice_start()
-            return
-        if HELD.blocked == src_id:
-            # 这次按住已经被别的键收尾过了，后面那串重复按下不再重新开始，等它松开
-            return
-        if HELD.active and HELD.source == src_id:
-            # 键盘页按住时系统每约 30ms 就重复发一次「按下」，这不是「又按了一次」，
-            # 而是同一次按住还在继续。Ctrl 已经按住了，不能重复注入、更不能释放。
-            # 直接往下走，让同一条绑定里的滚轮等子动作照常执行——持续缩放靠的就是这里。
-            # 结束只由松开（WM_APP_HOLD_UP）触发。
-            HELD.touch()
-            return
-        HELD.press(src_id, mods, main_vk)
+        if VOICE.held:
+            VOICE.release("再次按下")
+        else:
+            voice_start(mods, main_vk)
         return
     elif kind == "chord":
         mods, main_vk = target
-        if _voice_combo(mods, main_vk):
-            # 没勾「保持按下」也按语音处理：Ctrl+Win 没有别的用途，
-            # 一次性敲出去只会让语音闪一下就结束。
-            if VOICE.held:
-                VOICE.release("再次按下")
-            else:
-                voice_start()
-            return
         tap_chord(mods, main_vk)
     elif kind == "wheel":
         mods, delta = target
-        # 按住保持键期间，系统每 30ms 就催一次，这里用更宽的间隔，
-        # 否则一按下去屏幕就缩到底了；手动连点仍走原来的 90ms。
-        repeat = HELD.active and HELD.source == src_id
-        gap = HOLD_WHEEL_INTERVAL if repeat else None
-        if not wheel_ready(gap):
+        if not wheel_ready():
             return
         injected = press_action_mods(mods)
         try:
-            if not tap_wheel(delta, gap):
+            if not tap_wheel(delta):
                 return
         finally:
             release_action_mods(injected)
     elif kind == "button":
         mods, button = target
-        if HELD.active and HELD.source == src_id:
-            # 按住期间的重复按下：鼠标键只能点一次，否则会变成连点（右键=反复弹菜单）
-            return
         injected = press_action_mods(mods)
         try:
             tap_mouse(button)
@@ -580,8 +536,6 @@ def set_mode(mode):
     # 别把语音/Alt+Tab 的第一阶段状态带进新模式，否则修饰键会卡住。
     if VOICE.held:
         VOICE.release_fast("切换模式")
-    if HELD.active:
-        HELD.release("切换模式")
     if ALT_TAB_ARMED:
         alt_tab_cancel("切换模式")
     KEY_MODE = mode
@@ -597,11 +551,10 @@ def toggle_mode():
     return mode_text()
 
 
-def preempt_stages(vk, src_id=None):
+def preempt_stages(vk):
     """按下别的键时，先把处于「第一阶段」的切换型功能收尾。
 
-    - 保持按下中 → 松开保持的键，本次按键吞掉
-    - 语音输入进行中  → 结束语音（松开 Ctrl+Win），本次按键吞掉
+    - 语音输入进行中  → 结束语音（松开语音快捷键），本次按键吞掉
     - Alt+Tab 浮窗打开 → 取消浮窗（松开 Alt），本次按键吞掉
 
     返回 True 表示这个键被「吸收」了：它只用来收尾，本身的动作不再执行。
@@ -614,11 +567,6 @@ def preempt_stages(vk, src_id=None):
     （不加锁，只发两条带 20ms 间隔的 keyup）。
     """
     consumed = False
-    if interrupt_held(src_id):
-        # 静音键的切换走 Raw Input 另一条通道，这里留标记让它也跳过切模式
-        if vk == VK_MUTE:
-            note_mute_used_for_voice()
-        return True
     if VOICE.held:
         # 不排除修饰键：用户要求「说话时按任何键都算松手」，Ctrl/Shift/Alt 也算。
         # 之所以敢放开，是因为注入的 Ctrl/Win 按下事件到达钩子时 held 仍是 False
@@ -734,32 +682,46 @@ INTERCEPT_ONLY = set()
 
 # ---------------- 语音键状态 ----------------
 class Voice:
-    """管理 Ctrl+Win 的按下/松开，保证任何路径退出时都会释放。"""
+    """管理语音快捷键的按下/松开（默认 Ctrl+Win），保证任何路径退出时都会释放。
+
+    v0.0.6 起目标由配置决定（动作类型「语音输入」），不再写死 Ctrl+Win：
+    按下时依次按修饰键、最后按主键；松开时严格反序（主键先松、修饰键后松）。
+    """
 
     def __init__(self):
         self.held = False
         self.since = 0.0
+        self.mods = ()
+        self.vk = VK_LWIN
         self.lock = threading.Lock()
 
-    def press(self):
+    def press(self, mods=None, vk=None):
         if not self.lock.acquire(timeout=1.0):
             log("[voice] press 拿不到锁，跳过")
             return False
         try:
             if self.held:
                 return False
-            log("[voice] press 步骤1 发 Ctrl")
+            mods = tuple(mods) if mods is not None else (VK_CONTROL,)
+            vk = VK_LWIN if vk is None else int(vk)
+            # 先把目标记下来再发键：万一发到一半抛异常，_force_release 才知道该松谁。
+            self.mods, self.vk = mods, vk
             # 这里刻意「不」带 MAGIC_EXTRA：微信输入法对注入事件是否按
             # dwExtraInfo 过滤未知，带上标记有让它不认的风险，而省掉它是安全的——
             # mic 键走 Raw Input、在主线程处理，SendInput 会同步回调钩子，
-            # 两条按下事件到达钩子时 held 仍是 False，所以不会自我打断。
-            _send(VK_LCONTROL)
-            time.sleep(0.02)
-            log("[voice] press 步骤2 发 Win")
-            _send(VK_LWIN, ext=True)
+            # 这些按下事件到达钩子时 held 仍是 False，所以不会自我打断。
+            try:
+                for m in mods:
+                    _send(m, ext=m in MOD_EXTENDED_VKS)
+                    time.sleep(0.02)
+                _send(vk, ext=vk in EXTENDED_VKS)
+            except Exception as e:
+                log("注入语音快捷键失败(%r)，强制松开" % (e,))
+                self._force_release("注入失败")
+                return False
             self.held = True
             self.since = time.time()
-            log("语音输入开始：已注入 Ctrl+Win 按下（再按一次结束）")
+            log("语音输入开始：已注入 %s 按下（再按一次结束）" % _combo_label(mods, vk))
             return True
         finally:
             self.lock.release()
@@ -775,18 +737,14 @@ class Voice:
                 return False
             held_s = time.time() - self.since
             # 先置位、再松键，顺序不能反。
-            # 松 Win 的那一瞬间微信输入法就开始把识别结果上屏，那些字符会逐个
+            # 松主键的那一瞬间微信输入法就开始把识别结果上屏，那些字符会逐个
             # 经过我们的低级钩子进入 preempt_stages；若此时 held 仍为 True，
             # 钩子里会再走一次释放并等待这把锁（最长 0.8s），回调一旦超过 300ms
             # 就会被 Windows 静默摘除 —— 之后播放/静音/菜单键全部失效，
             # 而语音键因为走 Raw Input 仍然可用，表现为「一半好一半坏」。
             self.held = False
             try:
-                log("[voice] release 步骤1 松 Win")
-                _send(VK_LWIN, up=True, ext=True)
-                time.sleep(0.02)
-                log("[voice] release 步骤2 松 Ctrl")
-                _send(VK_LCONTROL, up=True)
+                _release_combo(self.mods, self.vk, "[voice] release")
             except Exception as e:
                 # held 已置 False，不能让修饰键就此卡住，必须硬松开
                 log("释放修饰键失败(%r)，强制松开" % (e,))
@@ -806,21 +764,17 @@ class Voice:
 
         钩子回调必须在 300ms 内返回，超时会被系统静默摘除且不报任何错，
         所以这里绝不能去抢 lock（release() 最长等 0.8s）。
-        但「松 Win → 等 20ms → 松 Ctrl」这个间隔必须保留：
+        但「松主键 → 等 20ms → 松修饰键」这个间隔必须保留：
         微信输入法靠它识别组合键的结束，两条 keyup 紧贴着发会识别不到，
         表现为「程序认为语音结束了，输入法还在录音」（2026-11-18 实测）。
         20ms 远低于 300ms 预算，留在钩子里是安全的。
-        两条 keyup 本身幂等，即使和主路径重复也不会有副作用。
+        这些 keyup 本身幂等，即使和主路径重复也不会有副作用。
         """
         if not self.held:
             return False
         self.held = False
         try:
-            log("[voice] 打断释放 步骤1 松 Win")
-            _send(VK_LWIN, up=True, ext=True)
-            time.sleep(0.02)
-            log("[voice] 打断释放 步骤2 松 Ctrl")
-            _send(VK_LCONTROL, up=True)
+            _release_combo(self.mods, self.vk, "[voice] 打断释放")
         except Exception:
             pass
         log("语音输入结束（%s）" % reason)
@@ -829,7 +783,9 @@ class Voice:
     def _force_release(self, reason=""):
         """不走锁的兜底松开，异常也吞掉。"""
         self.held = False
-        for key, ext in ((VK_LWIN, True), (VK_LCONTROL, False)):
+        keys = [(self.vk, self.vk in EXTENDED_VKS)]
+        keys += [(m, m in MOD_EXTENDED_VKS) for m in reversed(self.mods)]
+        for key, ext in keys:
             try:
                 _send(key, up=True, ext=ext)
                 time.sleep(0.01)
@@ -842,6 +798,24 @@ class Voice:
             self.release("超时保护")
 
 
+def _combo_label(mods, vk):
+    return custom_mode.format_combo(list(mods), int(vk))
+
+
+def _release_combo(mods, vk, tag):
+    """松语音快捷键：主键先松，再按逆序松修饰键。
+
+    主键与修饰键之间那 20ms 是输入法识别「组合键结束」的窗口，不能省。
+    """
+    log("%s 步骤1 松 %s" % (tag, custom_mode.VK_NAME.get(vk, "0x%02X" % vk)))
+    _send(vk, up=True, ext=vk in EXTENDED_VKS)
+    time.sleep(0.02)
+    for m in reversed(mods):
+        log("%s 步骤2 松 %s" % (tag, custom_mode.VK_NAME.get(m, "0x%02X" % m)))
+        _send(m, up=True, ext=m in MOD_EXTENDED_VKS)
+        time.sleep(0.008)
+
+
 VOICE = Voice()
 
 # ---------------- 麦克风键：先录音，再回头把光标放进输入框 ----------------
@@ -851,14 +825,17 @@ VOICE = Voice()
 _FOCUS_BUSY = threading.Event()     # 置入进行中（只用于后台补光标，不再吞按键）
 
 
-def voice_start():
+def voice_start(mods=None, vk=None):
     """麦克风键「开始说话」的唯一入口：先开始录音，再补光标。
 
     顺序是「先录音、后置入」。理由是微信输入法在松开 Win 的那一刻才上屏，
     置入只要在那之前完成就行 —— 用户按完立刻开口，一个字都不会丢。
     （2026-12-03 实测：录音进行中 SetFocus 有效，焦点能切进输入框并留住。）
+
+    mods / vk 来自配置里的「语音输入」动作；对话/观看模式不读配置，走默认 Ctrl+Win。
     """
-    VOICE.press()
+    if not VOICE.press(mods, vk):
+        return
     if uia_focus is None:
         return
     if _FOCUS_BUSY.is_set():
@@ -910,104 +887,6 @@ def _focus_worker():
             log("[focus] 置入期间已松手，补发 Ctrl 松开")
     finally:
         _FOCUS_BUSY.clear()
-
-
-# ---------------- 自定义模式的「保持按下」 ----------------
-# 与语音键同一类“第一阶段”状态：同一源键再按一次松开，别的键只用于松开、本身不执行。
-# 松开必须严格反序（主键先松、修饰键后松），且 Win/右修饰键要带 EXTENDEDKEY。
-class HeldAction:
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.active = False
-        self.source = None
-        self.mods = ()
-        self.vk = 0
-        self.since = 0.0
-        self.last_seen = 0.0          # 最后一次收到这个源键「按下」的时刻
-        # 被别的键打断、但手指还按着的源键：在收到它的松开之前，不允许重新开始，
-        # 否则打断之后那串重复按下会把 Ctrl 又按回去。
-        self.blocked = None
-
-    def touch(self):
-        """按住期间的重复按下：只刷新心跳，供兜底超时判断。"""
-        self.last_seen = time.time()
-
-    def press(self, source, mods, vk):
-        if not self.lock.acquire(timeout=0.15):
-            log("[hold] press 拿不到锁，跳过")
-            return False
-        try:
-            if self.active:
-                self._release_locked("切换到另一个保持键")
-            for m in mods:
-                _send(m, ext=m in HOLD_EXTENDED_VKS, extra=MAGIC_EXTRA)
-                time.sleep(0.012)
-            _send(vk, ext=vk in HOLD_EXTENDED_VKS, extra=MAGIC_EXTRA)
-            self.active = True
-            self.source = source
-            self.mods = tuple(mods)
-            self.vk = vk
-            self.since = time.time()
-            self.last_seen = self.since
-            # 兜底定时器：万一「松开」那条没送到（消息队列被拖、设备断开、切了模式），
-            # 不能让 Ctrl 永远按着。按住期间重复按下会刷新 last_seen，正常使用不会误释放。
-            if HWND:
-                u32.SetTimer(HWND, TIMER_HOLD_WATCH, 500, None)
-            label = custom_mode.SOURCE_BY_ID.get(source, {}).get("label", source)
-            log("保持按下开始：%s" % label)
-            return True
-        finally:
-            self.lock.release()
-
-    def release(self, reason=""):
-        if not self.lock.acquire(timeout=0.15):
-            log("[hold] release 拿不到锁，跳过（%s）" % reason)
-            return False
-        try:
-            if not self.active:
-                return False
-            self._release_locked(reason)
-            return True
-        finally:
-            self.lock.release()
-
-    def _release_locked(self, reason=""):
-        """调用者必须持锁。先置位再松键，避免事件重入。"""
-        label = custom_mode.SOURCE_BY_ID.get(self.source, {}).get("label", self.source)
-        self.active = False
-        mods, vk = self.mods, self.vk
-        self.source, self.mods, self.vk = None, (), 0
-        if HWND:
-            u32.KillTimer(HWND, TIMER_HOLD_WATCH)
-        try:
-            _send(vk, up=True, ext=vk in HOLD_EXTENDED_VKS, extra=MAGIC_EXTRA)
-            time.sleep(0.012)
-            for m in reversed(mods):
-                _send(m, up=True, ext=m in HOLD_EXTENDED_VKS, extra=MAGIC_EXTRA)
-                time.sleep(0.008)
-        except Exception as e:
-            log("松开保持键失败(%r)，强制重试修饰键" % (e,))
-            for m in reversed(mods):
-                try:
-                    _send(m, up=True, ext=m in HOLD_EXTENDED_VKS, extra=MAGIC_EXTRA)
-                except Exception:
-                    pass
-        log("保持按下结束%s" % ("（%s）" % reason if reason else "") + "：%s" % label)
-
-
-HELD = HeldAction()
-
-
-def interrupt_held(src_id, reason="被其他按键打断"):
-    """别的键打断保持：只松开，返回 True 表示这个键应被吞掉。"""
-    if not HELD.active:
-        return False
-    if src_id is not None and src_id == HELD.source:
-        return False                      # 同一源键交给 run_action 处理
-    stuck = HELD.source                   # release 之后 source 会被清空，先记下
-    HELD.release(reason)
-    HELD.blocked = stuck
-    return True
 
 
 # ---------------- 「静音键只用来结束语音」的一次性抑制 ----------------
@@ -1214,6 +1093,35 @@ def set_mute(flag):
     return hr == 0
 
 
+def get_volume():
+    """主音量百分比（0–100）；取不到返回 None。
+
+    用 GetMasterVolumeLevelScalar（vtable 9）而不是分贝值：
+    遥控器一次按键固定改 2 个点，按百分比直接读写不用换算。
+    """
+    p = audio_endpoint()
+    if not p:
+        return None
+    v = ctypes.c_float()
+    hr = _vt_call(p, 9, ctypes.c_long, (ctypes.POINTER(ctypes.c_float),),
+                  ctypes.byref(v))
+    return v.value * 100.0 if hr == 0 else None
+
+
+def set_volume(level):
+    """写回主音量（百分比）。失败返回 False。"""
+    p = audio_endpoint()
+    if not p:
+        return False
+    # 签名两个参数：SetMasterVolumeLevelScalar(float, LPCGUID)，第二个必须显式传。
+    hr = _vt_call(p, 7, ctypes.c_long, (ctypes.c_float, ctypes.c_void_p),
+                  ctypes.c_float(max(0.0, min(100.0, level)) / 100.0), None)
+    if hr != 0:
+        log("[audio] SetMasterVolumeLevelScalar(%.0f) 失败 hr=0x%08X"
+            % (level, hr & 0xFFFFFFFF))
+    return hr == 0
+
+
 def refresh_endpoint_if_changed(reset_baseline=True):
     """默认输出设备变了就重建端点。
 
@@ -1417,6 +1325,102 @@ def work_loop():
             log("后台任务出错: %r" % (e,))
 
 
+# ---------------- 音量键改建：把音量写回原值 ----------------
+# 系统在 HID 消费者页那一层就把音量改了（方案 6.4：钩子里 0 条 0xAF/0xAE），
+# 没有拦截机会，只能事后回拨。实测（6.3）：报文到达那一刻读到的还是变化前的值；
+# 一次按键固定变 2 个点；按住时系统每秒约 15 步自动重复，而我们只收到 1 条报文。
+VOL_GUARD_INTERVAL = 0.06    # 比系统 66ms 一步略快，才能把上一步盖回去
+VOL_GUARD_TIMEOUT = 2.0      # 收不到 0x0000 的兜底（丢报文、设备断开）
+
+_VOL_LOCK = threading.Lock()
+_VOL_GUARD = None            # {"usage": int, "target": 原值, "deadline": float}
+_VOL_WAKE = threading.Event()
+
+
+def start_volume_guard(usage, target):
+    """按住音量键期间守住原值。连续按同一个键只保留最后一次的目标值。"""
+    global _VOL_GUARD
+    with _VOL_LOCK:
+        _VOL_GUARD = {"usage": usage, "target": target,
+                      "deadline": time.time() + VOL_GUARD_TIMEOUT}
+    _VOL_WAKE.set()
+
+
+def stop_volume_guards():
+    """收到归零报文（松手）：立刻收尾（写回一次）后停掉。"""
+    with _VOL_LOCK:
+        if _VOL_GUARD is None:
+            return
+        _VOL_GUARD["deadline"] = 0.0
+    _VOL_WAKE.set()
+
+
+def volume_guard_loop():
+    """常驻线程：按住音量键期间反复写回原值。
+
+    不放在主线程 —— COM 调用会拖住低级钩子回调（超 300ms 会被系统摘钩）；
+    也不每次按键新建线程 —— 那样每按一下都要重建一次 COM 端点。
+    """
+    global _VOL_GUARD
+    while True:
+        try:
+            with _VOL_LOCK:
+                g = _VOL_GUARD
+            if g is None:
+                _VOL_WAKE.wait(1.0)
+                _VOL_WAKE.clear()
+                continue
+            if time.time() >= g["deadline"]:
+                set_volume(g["target"])          # 最后一次写回
+                with _VOL_LOCK:
+                    if _VOL_GUARD is g:
+                        _VOL_GUARD = None
+                continue
+            set_volume(g["target"])              # 无条件写回，不依赖「读到偏离」
+            _VOL_WAKE.wait(VOL_GUARD_INTERVAL)
+            _VOL_WAKE.clear()
+        except Exception as e:
+            log("[volume] 回拨线程出错: %r" % (e,))
+            time.sleep(0.2)
+
+
+def handle_volume_key(usage):
+    """遥控器音量 + / -：改建 + 回拨。
+
+    两条规则（0.0.6 方案 5.4）：
+    1. 回拨只对「改建过」的音量键生效；没配动作就一个字节都不碰。
+    2. 语音进行中按它 → 结束语音，改建的动作不执行（和所有键一致）。
+    """
+    global _last_vol_log
+    act = CUSTOM_CONSUMER_ACTIONS.get(usage) if KEY_MODE == "custom" else None
+    cut_voice = False
+    if VOICE.held:
+        VOICE.release("被音量键打断")
+        cut_voice = True
+    if act is None:
+        if CONSUMER_OWNED:
+            # --own 把系统默认行为一起关掉了，补发等价的原生 VK 才听得到音量变化
+            tap_key(VK_VOLUME_UP if usage == USAGE_VOL_UP else VK_VOLUME_DOWN,
+                    extra=MAGIC_EXTRA)
+        now = time.time()
+        if now - _last_vol_log > 1.0:
+            _last_vol_log = now
+            log("音量%s（未改建，原样交给系统）" % ("+" if usage == USAGE_VOL_UP else "-"))
+        return
+    v0 = get_volume()                    # 报文到达这一刻系统还没改（方案 6.3）
+    if not cut_voice:
+        run_action(act)
+    if v0 is not None:
+        start_volume_guard(usage, v0)
+    now = time.time()
+    if now - _last_vol_log > 1.0:
+        _last_vol_log = now
+        log("音量%s → 改建动作%s（音量守回 %s）"
+            % ("+" if usage == USAGE_VOL_UP else "-",
+               "（本次只用于结束语音）" if cut_voice else "",
+               "%.0f%%" % v0 if v0 is not None else "失败"))
+
+
 def on_raw_input(lparam):
     global _last_vol_log
     size = wintypes.UINT(SIZEOF_RAWINPUTHEADER)
@@ -1444,10 +1448,6 @@ def on_raw_input(lparam):
             return
         flags = int.from_bytes(raw[off + 4:off + 6], "little")
         if KEY_MODE == "custom" and (flags & RI_MOUSE_LEFT_BUTTON_DOWN):
-            src = "mouse:left"
-            if HELD.active and HELD.source != src:
-                HELD.release("被 OK 键打断")
-                return
             if VOICE.held:
                 VOICE.release("被 OK 键打断")
                 return
@@ -1475,18 +1475,12 @@ def on_raw_input(lparam):
     if len(data) != 3:
         # 非消费者页格式（例如 17 字节的厂商私有报文），调试模式下只记录不处理
         return
-    # OK/麦克风不产生键盘事件，钩子的 preempt_stages 看不到它们；
-    # 保持按下中按到这两个键时，必须在这里单独补一次「只松开、不执行」。
-    if usage in (USAGE_VOICE, USAGE_OK):
-        # 必须和 custom_mode.SOURCES 里的 id 同格式（"consumer:0xCF"）。
-        # 原来写 0x%04X 生成 "consumer:0x00CF"，永远匹配不上 HELD.source，
-        # 于是同一个键的第二次报文会被当成「别的键」去打断保持按下。
-        src_id = "consumer:0x%02X" % usage
-        if HELD.active and HELD.source != src_id:
-            HELD.release("被 %s 打断" % src_id)
-            return
+    # 音量加减：变化发生在 HID 驱动/系统那一层，钩子拦不住，只能事后回拨。
+    # 只在这个键被改建过时介入；没改建就一个字节都不碰（见 0.0.6 方案 5.4）。
+    if usage in (USAGE_VOL_UP, USAGE_VOL_DOWN):
+        handle_volume_key(usage)
+        return
     # 自定义模式：OK/麦克风优先走用户配置；没配就保持原生（系统本来就丢弃）。
-    # 静音、音量不在此分支，仍走下面的固定逻辑。
     if KEY_MODE == "custom":
         act = CUSTOM_CONSUMER_ACTIONS.get(usage)
         if act is not None:
@@ -1504,8 +1498,11 @@ def on_raw_input(lparam):
             else:
                 voice_start()
     elif usage == 0:
+        # 归零报文就是消费者页的「松手」：语音 hold 模式在这里收尾，
+        # 音量回拨也到此为止（不再需要继续守住原值）。
         if CFG.voice_mode == "hold":
             VOICE.release()
+        stop_volume_guards()
     elif usage == USAGE_MUTE:
         # 语音进行中：这个键只用来结束语音，不切换模式。
         # 两条通道谁先到不确定，两边都覆盖：
@@ -1514,9 +1511,6 @@ def on_raw_input(lparam):
         # 但「复位音量」必须照做：驱动层那一下真静音已经发生了，
         # 跳过整个处理会让音量卡在静音状态。
         allow_toggle = True
-        if HELD.active:
-            HELD.release("被静音键打断")
-            allow_toggle = False
         if VOICE.held:
             VOICE.release("被静音键打断")
             allow_toggle = False
@@ -1530,21 +1524,6 @@ def on_raw_input(lparam):
         # 返回键的动作由键盘钩子（VK 0xA6）负责，这条只作调试记录
         if CFG.debug:
             log("返回键消费者页报文（由钩子处理）")
-    elif usage in (USAGE_VOL_UP, USAGE_VOL_DOWN):
-        if not CONSUMER_OWNED:
-            if CFG.debug:
-                log("音量键消费者页报文（未接管，交给系统）")
-        else:
-            # NOLEGACY 把系统的音量默认行为一起关掉了，这里转发等价的原生 VK 补回来
-            if HELD.active:
-                HELD.release("被音量键打断")
-                return
-            tap_key(VK_VOLUME_UP if usage == USAGE_VOL_UP else VK_VOLUME_DOWN,
-                    extra=MAGIC_EXTRA)
-            now = time.time()
-            if now - _last_vol_log > 1.0:
-                _last_vol_log = now
-                log("音量%s" % ("+" if usage == USAGE_VOL_UP else "-"))
     elif usage == USAGE_OK:
         # 只会在飞鼠关闭时出现；飞鼠开启时这个键直接变成鼠标左键，走不到这里
         if VOICE.held:
@@ -1562,7 +1541,12 @@ def on_raw_input(lparam):
             tap_key(VK_RETURN)
             log("OK 键 → 回车")
     elif usage == USAGE_PLAY_PAUSE:
-        # 播放键的动作由键盘钩子（VK 0xB3）负责，这条只作调试记录
+        # 播放键的动作由键盘钩子（VK 0xB3）负责，这条只作调试记录。
+        # 但「说话时按任何键都算松手」这条规则要在这里补：播放键在飞鼠某些
+        # 状态下只发消费者页报文，钩子看不到它，不补就会「语音继续录 + 触发播放」。
+        if VOICE.held:
+            VOICE.release("被播放键打断")
+            return
         if CFG.debug:
             log("播放键消费者页报文（由钩子处理）")
     else:
@@ -1616,19 +1600,12 @@ def low_level_proc(n_code, w_param, l_param):
                 log("钩子看到按键 VK=0x%02X（录音中=%s，AltTab=%s）"
                     % (kb.vkCode, VOICE.held, ALT_TAB_ARMED))
             try:
-                src_id = ("vk:0x%02X" % kb.vkCode) if KEY_MODE == "custom" else None
-                if preempt_stages(kb.vkCode, src_id):
+                if preempt_stages(kb.vkCode):
                     # 这个键被用来收尾了，动作不再执行（否则语音刚上屏时
                     # 一个方向键/退格就会改掉刚说出来的那句话）
                     return 1
             except Exception as e:
                 log("抢占逻辑出错: %r" % (e,))
-        # 「保持按下」的键松开：这是唯一能判定「按住结束」的时刻。
-        # 键盘页按住时系统每约 30ms 重复发一次按下，期间不会有松开；
-        # 松手才来这一条。只转发，不拦截，让系统照常处理松开。
-        if w_param in (0x0101, 0x0105) and KEY_MODE == "custom" \
-                and kb.vkCode in HOLD_VK_CODES and HWND:
-            u32.PostMessageW(HWND, WM_APP_HOLD_UP, kb.vkCode, 0)
         # 观看模式下，上/下键不发给系统，改成滚轮（这条是特殊行为，不进映射表）
         if KEY_MODE == "watch" and kb.vkCode in (VK_UP, VK_DOWN):
             if w_param in (0x0100, 0x0104) and HWND:
@@ -1697,23 +1674,6 @@ def wndproc(hwnd, msg, wparam, lparam):
         if _PENDING_CLICK:
             _PENDING_CLICK = False
             toggle_mode()
-        return 0
-    if msg == WM_TIMER and wparam == TIMER_HOLD_WATCH:
-        # 兜底：按住期间重复按下会不断刷新 last_seen，所以这里不会误释放；
-        # 只有松开事件真的丢了才会走到释放。
-        if HELD.active:
-            if time.time() - HELD.last_seen > 2.0:
-                HELD.release("超过 2 秒没收到按住信号")
-            else:
-                u32.SetTimer(hwnd, TIMER_HOLD_WATCH, 500, None)
-        return 0
-    if msg == WM_APP_HOLD_UP:
-        src = "vk:0x%02X" % wparam
-        if HELD.blocked == src:
-            HELD.blocked = None          # 松开了，这颗键恢复正常
-            return 0
-        if HELD.active and HELD.source == src:
-            HELD.release("松手")
         return 0
     if msg == WM_COMMAND_:               # 菜单项也可走 WM_COMMAND 投递
         handle_menu(wparam & 0xFFFF)
@@ -2301,6 +2261,8 @@ def main():
 
     # 静音键的处理放到后台线程：主线程必须随时能立刻响应钩子回调
     threading.Thread(target=work_loop, name="mute-worker", daemon=True).start()
+    # 音量回拨也放后台：按住音量键期间要反复写回原值，不能占主线程
+    threading.Thread(target=volume_guard_loop, name="volume-guard", daemon=True).start()
 
     # 麦克风键的焦点判定：日志接到同一个文件，失败原因才能查
     if uia_focus is not None:
@@ -2351,8 +2313,6 @@ def main():
     # 收尾：一定要释放修饰键，否则 Win 会卡在按下状态
     _WORK_Q.put(None)
     alt_tab_commit("退出")
-    if HELD.active:
-        HELD.release("退出")
     VOICE.release("退出")
     remove_tray()
     if CONTROL is not None:
