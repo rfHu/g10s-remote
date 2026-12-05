@@ -452,6 +452,10 @@ class ControlServer:
         # 说明页存活标记：页面打开/心跳时刷新，关闭时清掉。
         # 托盘双击看说明靠它判断「已经在浏览器里开着」，不再弹第二个标签。
         self.last_seen = 0.0
+        # 同一份标记落盘：新进程启动时内存里是空的，只看内存就会再开一个
+        # 重复标签（0.0.6 测试时每次重启说明页都多一个）。
+        self.seen_path = os.path.join(CONFIG_DIR, "help.seen")
+        self._seen_stamp = 0.0
         self.port_note = ""
         try:
             self.httpd = ThreadingHTTPServer(("127.0.0.1", port), self._handler())
@@ -464,6 +468,39 @@ class ControlServer:
     def page_alive(self, window):
         """说明页是否还开着：最近一次加载/心跳在 window 秒内。"""
         return self.last_seen > 0 and (time.time() - self.last_seen) < window
+
+    def mark_seen(self):
+        """页面报到。同时把时间戳落盘一份。
+
+        进程重启后内存里的 last_seen 是空的，只看它就必然再开一个标签页
+        （0.0.6 测试时，每次重启说明页就多一个）。落盘后新进程能知道
+        「几秒前还有一个页面在」，先等它把心跳打上来再决定要不要新开。
+        """
+        self.last_seen = time.time()
+        if self.last_seen - self._seen_stamp > 5.0:   # 别每 1.5 秒写一次盘
+            self._seen_stamp = self.last_seen
+            self._write_seen(self.last_seen)
+
+    def mark_bye(self):
+        """页面关闭。立刻落盘 0，下次双击托盘能马上重新打开。"""
+        self.last_seen = 0.0
+        self._seen_stamp = 0.0
+        self._write_seen(0.0)
+
+    def _write_seen(self, value):
+        try:
+            with open(self.seen_path, "w", encoding="utf-8") as f:
+                f.write("%.0f" % value)
+        except OSError:
+            pass
+
+    def persisted_seen(self):
+        """上一次运行留下的页面报到时间（新进程启动前读到的）。"""
+        try:
+            with open(self.seen_path, encoding="utf-8") as f:
+                return float((f.read().strip() or "0"))
+        except (OSError, ValueError):
+            return 0.0
 
     def start(self):
         self._thread = threading.Thread(target=self.httpd.serve_forever,
@@ -529,7 +566,7 @@ class ControlServer:
                         return
                     # 静态打开（file://）时占位符不会被替换，页面会给出提示。
                     html = html.replace("{{SESSION_TOKEN}}", owner.token)
-                    owner.last_seen = time.time()   # 页面被打开 = 有人在看
+                    owner.mark_seen()               # 页面被打开 = 有人在看
                     self._send(200, html, "text/html; charset=utf-8")
                     return
                 if path == "/api/alive":
@@ -537,7 +574,7 @@ class ControlServer:
                     if not self._authorized():
                         self._json(403, {"error": "forbidden"})
                         return
-                    owner.last_seen = time.time()
+                    owner.mark_seen()
                     self._json(200, {"ok": True})
                     return
                 if path == "/api/bye":
@@ -546,7 +583,7 @@ class ControlServer:
                     if not self._authorized():
                         self._json(403, {"error": "forbidden"})
                         return
-                    owner.last_seen = 0.0
+                    owner.mark_bye()
                     self._json(200, {"ok": True})
                     return
                 if path == "/api/config":
@@ -597,7 +634,7 @@ class ControlServer:
                     owner.on_event("说明页切换模式：%s%s" % (mode, "（已拒绝）" if not ok else ""))
                     self._json(200 if ok else 403, {"ok": ok})
                 elif path == "/api/bye":
-                    owner.last_seen = 0.0
+                    owner.mark_bye()
                     self._json(200, {"ok": True})
                 elif path == "/api/capture/cancel":
                     owner.state.cancel()

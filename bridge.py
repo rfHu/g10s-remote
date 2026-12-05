@@ -2236,10 +2236,47 @@ def open_help():
             else:
                 log("说明页已开着（在浏览器标签里，未新开）")
             return
+        # 刚重启：内存里的标记是空的，但上个进程几秒前还有页面在。
+        # 直接开新标签就会多出一个（0.0.6 测试时踩到过），先给旧页面
+        # 一点时间把心跳打上来，等不到才真的开。
+        if CONTROL.persisted_seen() > time.time() - HELP_ALIVE_WINDOW:
+            start_help_late_open()
+            return
         os.startfile("http://127.0.0.1:%d/" % CONTROL.port)
         log("已打开按键说明")
     except Exception as e:
         log("打开按键说明失败: %r" % (e,))
+
+
+HELP_LATE_WAIT = 3.0        # 等旧页面上报的时间（页面每 1.5 秒报一次）
+_HELP_OPENING = [False]
+
+
+def start_help_late_open():
+    """重启后先等一下旧页面的心跳，再决定要不要新开标签。"""
+    if _HELP_OPENING[0]:
+        return
+    _HELP_OPENING[0] = True
+    threading.Thread(target=_help_late_open, name="help-late", daemon=True).start()
+
+
+def _help_late_open():
+    try:
+        time.sleep(HELP_LATE_WAIT)
+        if CONTROL is None:
+            return
+        if CONTROL.page_alive(HELP_LATE_WAIT * 2):
+            if focus_help_window():
+                log("说明页已连着，已切到该窗口（未新开标签）")
+            else:
+                log("说明页已连着（可能在后台标签里，未新开）")
+            return
+        os.startfile("http://127.0.0.1:%d/" % CONTROL.port)
+        log("已打开按键说明")
+    except Exception as e:
+        log("打开按键说明失败: %r" % (e,))
+    finally:
+        _HELP_OPENING[0] = False
 
 
 def autostart_command():

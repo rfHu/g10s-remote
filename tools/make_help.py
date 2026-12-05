@@ -553,6 +553,20 @@ TPL = """<!DOCTYPE html>
   .lightbox img { max-width:100%; max-height:100%; object-fit:contain;
                   border-radius:12px; box-shadow:0 12px 40px rgba(0,0,0,.4); }
 
+  /* 桥接程序退出后铺在整页上的提示层 */
+  .gone-mask {
+    position:fixed; inset:0; z-index:120; background:rgba(250,251,252,.97);
+    display:flex; align-items:center; justify-content:center; padding:24px;
+  }
+  .gone-box {
+    max-width:420px; text-align:center; background:#fff;
+    border:1px solid var(--line); border-radius:14px; padding:26px 30px;
+    box-shadow:0 10px 34px rgba(27,31,36,.14);
+  }
+  .gone-t { font-size:17px; font-weight:650; color:#1f2328; margin-bottom:9px; }
+  .gone-p { font-size:13px; color:var(--muted); line-height:1.8; }
+  .gone-b { margin-top:18px; padding:7px 20px; font-size:13px; }
+
   /* ---- 版本日志 ---- */
   .changelog { max-width:760px; margin:0 auto; }
   .changelog > .lead { text-align:center; margin-bottom:22px; }
@@ -750,6 +764,8 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
       return parseFloat(a.dataset.pos || 0) - parseFloat(b.dataset.pos || 0);
     });
     var prevBottom = -Infinity, gap = parseFloat(side.dataset.gap || 9);
+    var custom = !!cards.length && side.parentNode &&
+                 side.parentNode.dataset.mode === 'custom';
     for (var i = 0; i < cards.length; i++) {
       var c = cards[i];
       var y = parseFloat(c.dataset.pos) / 100 * side.clientHeight;
@@ -769,7 +785,7 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
       }
     }
     // 自定义页：整列上移，让最上面一张卡的顶边与遥控器图片顶边齐平。
-    if (cards.length && side.parentNode && side.parentNode.dataset.mode === 'custom') {
+    if (custom && cards.length) {
       var head = parseFloat(cards[0].style.top) - cards[0].offsetHeight / 2;
       if (head > 0) {
         for (var k = 0; k < cards.length; k++) {
@@ -777,6 +793,34 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
         }
       }
     }
+  }
+
+  // 自定义页：右列的卡片比左列少，按锚点排完会短一截。
+  // 把短的那一段平均摊到每一道缝里 —— 卡片间距均匀，两列底边齐平；
+  // 图片高度随后按这条底边收（fitCustomRemote），所以图片高度仍是左列的高度，
+  // 与没有这一步时完全一样。左列本来就是最深的一列，不会被改动。
+  function alignBottoms(stage) {
+    var info = [].slice.call(stage.querySelectorAll('.side')).map(function (side) {
+      var cards = [].slice.call(side.querySelectorAll('.card'))
+        .sort(function (a, b) {
+          return parseFloat(a.style.top || 0) - parseFloat(b.style.top || 0);
+        });
+      if (!cards.length) return null;
+      var last = cards[cards.length - 1];
+      return {cards: cards,
+              bottom: parseFloat(last.style.top) + last.offsetHeight / 2};
+    }).filter(Boolean);
+    if (!info.length) return;
+    var deepest = Math.max.apply(null, info.map(function (it) { return it.bottom; }));
+    info.forEach(function (it) {
+      var spare = deepest - it.bottom;
+      if (spare < 0.5 || it.cards.length < 2) return;
+      var add = spare / (it.cards.length - 1);
+      for (var m = 1; m < it.cards.length; m++) {
+        var c = it.cards[m];
+        c.style.top = (parseFloat(c.style.top) + add * m) + 'px';
+      }
+    });
   }
 
   // 按 DOM 实际像素坐标画连线：viewBox = 真实尺寸，线宽不再被拉伸变形。
@@ -839,7 +883,10 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
       // 先还原到足够高再排卡片，之后按最低卡片收图；锚点/连线在 draw() 时按新尺寸重算。
       if (isCustom) stage.querySelector('.remote-frame').style.height = '1600px';
       stage.querySelectorAll('.side').forEach(layout);
-      if (isCustom) fitCustomRemote(stage);
+      if (isCustom) {
+        alignBottoms(stage);   // 右列摊匀，底边与左列齐平
+        fitCustomRemote(stage);
+      }
       draw(stage);
     });
   }
@@ -959,15 +1006,42 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
   }
   var customReady = !!window.G10S_TOKEN &&
                     window.G10S_TOKEN.indexOf('{{') !== 0;
-  // 说明页唯一性：向本机服务报一次到，之后每 12 秒续一次；关标签时注销。
-  // 托盘双击看说明据「还开着」这个标记决定开新页还是切回原窗口。
+  // 说明页唯一性 + 退出联动：每 1.5 秒向本机服务报一次到；连续两次收不到回应
+  // 就认定桥接程序已退出。浏览器不允许网页关掉用户自己打开的标签页
+  // （Chrome/Edge 实测：window.close() 被拦，页面照旧活着），所以这里先尽力
+  // 调一次 close，同时铺一层「已退出」提示；程序重新打开后本页会自动恢复。
+  var ALIVE_INTERVAL = 1500;
   if (customReady) {
+    var aliveFail = 0, goneLayer = null;
+    var showGone = function () {
+      if (goneLayer) return;
+      try { window.close(); } catch (e) {}
+      goneLayer = document.createElement('div');
+      goneLayer.className = 'gone-mask';
+      goneLayer.innerHTML =
+        '<div class="gone-box"><div class="gone-t">桥接程序已退出</div>' +
+        '<div class="gone-p">说明页已经和程序断开。这个标签页可以关掉了；' +
+        '程序重新打开后，这一页会自动恢复。</div>' +
+        '<button type="button" class="gone-b">关闭此页</button></div>';
+      document.body.appendChild(goneLayer);
+      goneLayer.querySelector('.gone-b').addEventListener('click', function () {
+        window.close();
+      });
+    };
     var pingAlive = function () {
-      fetch('/api/alive?t=' + encodeURIComponent(window.G10S_TOKEN))
-        .catch(function () {});
+      fetch('/api/alive?t=' + encodeURIComponent(window.G10S_TOKEN),
+            {cache: 'no-store'})
+        .then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          aliveFail = 0;
+          if (goneLayer) location.reload();   // 程序又起来了
+        })
+        .catch(function () {
+          if (++aliveFail >= 2) showGone();
+        });
     };
     pingAlive();
-    setInterval(pingAlive, 12000);
+    setInterval(pingAlive, ALIVE_INTERVAL);
     window.addEventListener('pagehide', function () {
       navigator.sendBeacon('/api/bye?t=' + encodeURIComponent(window.G10S_TOKEN));
     });
