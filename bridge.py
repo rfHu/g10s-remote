@@ -278,19 +278,23 @@ def tap_chord(mods, vk, fast=False):
     """按住若干修饰键再敲一个键，然后按反序松开。
 
     fast 用于按住连发：正常节奏一圈 12/15/12/8ms 共约 47ms，会把连发拖到
-    20 次/秒，达不到系统键盘的 30 次/秒。压缩到 4/6/5/3ms 后一圈约 18ms。
+    20 次/秒，达不到系统键盘的 30 次/秒。压缩到 3/4/3/2ms 后一圈约 12ms。
+
+    所有事件必须带 MAGIC_EXTRA：不带标记的注入会再次进入我们的低级钩子，
+    被 preempt_stages 当成「用户按了别的键」，于是按住连发第一发就把自己停掉
+    （0.0.6 首个测试包就这样只撤销了两次）。
     """
-    d0, d1, d2, d3 = ((0.004, 0.006, 0.005, 0.003) if fast
+    d0, d1, d2, d3 = ((0.003, 0.004, 0.003, 0.002) if fast
                       else (0.012, 0.015, 0.012, 0.008))
     for m in mods:
-        _send(m)
+        _send(m, extra=MAGIC_EXTRA)
         time.sleep(d0)
-    _send(vk)
+    _send(vk, extra=MAGIC_EXTRA)
     time.sleep(d1)
-    _send(vk, up=True)
+    _send(vk, up=True, extra=MAGIC_EXTRA)
     time.sleep(d2)
     for m in reversed(mods):
-        _send(m, up=True)
+        _send(m, up=True, extra=MAGIC_EXTRA)
         time.sleep(d3)
 
 
@@ -1477,7 +1481,10 @@ def keyboard_repeat_params():
 
 
 _REPEAT_LOCK = threading.Lock()
-_REPEAT = {"act": None, "next": 0.0, "interval": 0.033, "until": 0.0}
+_REPEAT = {"act": None, "next": 0.0, "interval": 0.033, "until": 0.0, "count": 0}
+# [待打印的补发次数, 停止原因]。停止可能发生在钩子回调里（其他按键打断），
+# 那里不能写日志（会拖住钩子），所以只记数，交给连发线程自己打。
+_REPEAT_REPORT = [0, ""]
 _REPEAT_WAKE = threading.Event()
 
 
@@ -1497,7 +1504,7 @@ def start_volume_repeat(act):
     delay_ms, interval_ms = keyboard_repeat_params()
     now = time.time()
     with _REPEAT_LOCK:
-        _REPEAT.update({"act": act,
+        _REPEAT.update({"act": act, "count": 0,
                         "next": now + delay_ms / 1000.0,
                         "interval": interval_ms / 1000.0,
                         "until": now + VOL_SESSION_MAX})
@@ -1509,6 +1516,10 @@ def stop_volume_repeat(reason=""):
         if _REPEAT["act"] is None:
             return
         _REPEAT["act"] = None
+        if _REPEAT["count"]:
+            _REPEAT_REPORT[0] = _REPEAT["count"]
+            _REPEAT_REPORT[1] = reason or "松手"
+        _REPEAT["count"] = 0
     _REPEAT_WAKE.set()
 
 
@@ -1517,9 +1528,16 @@ def volume_repeat_loop():
 
     注入一轮约 18ms（fast 版组合键），所以间隔取系统设置值；
     注入耗时超过间隔时会自然退化成「接着发」，不会堆积。
+
+    停止原因与补发次数在这里打日志 —— stop_volume_repeat 可能被钩子回调调用，
+    那里绝不能写日志（会拖住回调，超 300ms 钩子会被系统摘掉）。
     """
     while True:
         try:
+            n_report, why = _REPEAT_REPORT[0], _REPEAT_REPORT[1]
+            if n_report:
+                _REPEAT_REPORT[0] = 0
+                log("按住连发：共补发 %d 次（%s）" % (n_report, why))
             with _REPEAT_LOCK:
                 act = _REPEAT["act"]
                 nxt = _REPEAT["next"]
@@ -1537,7 +1555,16 @@ def volume_repeat_loop():
                 run_action(act, quiet=True, fast=True)
                 with _REPEAT_LOCK:
                     if _REPEAT["act"] is act:      # 期间没被别的按键停掉
-                        _REPEAT["next"] = time.time() + interval
+                        # 用 nxt 累加而不是 now 重设：Windows 的等待粒度约 15ms，
+                        # 重设会把这一抖动画进节拍，实际掉到 20 次/秒（实测 46ms）。
+                        # 累加则抖动在下一轮被吸收，平均节拍贴着系统设置走。
+                        # 但如果落后超过两拍（注入被卡住），不追赶，直接重新对齐 ——
+                        # 否则会一口气补发一串，表现为「瞬间撤销好几步」。
+                        late = nxt + interval
+                        if now - late > interval * 2:
+                            late = now + interval
+                        _REPEAT["next"] = late
+                        _REPEAT["count"] += 1
                 continue
             _REPEAT_WAKE.wait(min(0.008, nxt - now))
             _REPEAT_WAKE.clear()
