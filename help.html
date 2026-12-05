@@ -323,7 +323,7 @@
 </head>
 <body>
 <header class="topbar"><div class="topbar-inner">
-  <h1>G10S 遥控器按键说明 <span class="ver">v0.0.5</span></h1>
+  <h1>G10S 遥控器按键说明 <span class="ver">v0.0.6-pre</span></h1>
   <p class="sub">同一批按键在三种模式下做不同的事 · 把鼠标移到卡片上可高亮对应按键</p>
   <nav>
     <button class="on" data-t="p1">模式切换</button>
@@ -502,7 +502,7 @@
       <svg class="wires" aria-hidden="true"></svg>
     </div>
     <div class="custom-status" id="customStatus"></div>
-    <p class="foot">灰色卡片显示出厂默认行为；不可改的按钮也一并列出，标题已注明。未设置的按键在自定义模式下保持原生行为。勾选「保持按下」后：第一次按该键保持按下，再按一次松开；期间按其他任何键只松开、那个键本身不执行。</p>
+    <p class="foot">灰色卡片显示出厂默认行为；不可改的按钮也一并列出，标题已注明。未设置的按键在自定义模式下保持原生行为。勾选「保持按下」后：按住该键就持续执行右侧动作，松手即停；按住期间按其他任何键只松开、那个键本身不执行。麦克风、OK、播放、返回这几个键遥控器不报告松手，仍是按一次开始、再按一次结束。</p>
   </section>
 
   <section id="p5">
@@ -542,7 +542,11 @@
   <section id="p6">
     <div class="changelog">
       <p class="lead">按版本倒序记录每次更新，完整历史见仓库的 CHANGELOG.md。</p>
-      <div class="ver-block"><div class="ver-head"><span class="ver-tag">v0.0.5</span><span class="ver-date">2026-12-03</span></div><ul><li><strong>麦克风键按下即录音，同时把光标置入输入框</strong>：大多数应用里（Edge、WorkBuddy、记事本、网页回复框等），按完就能开口，松手后文字直接落在框里，不再丢字</li>
+      <div class="ver-block"><div class="ver-head"><span class="ver-tag">v0.0.6</span><span class="ver-date">2026-12-05</span></div><ul><li>「保持按下」改成真正的按住：勾选后按住该键就持续执行右侧动作，松手立即停止，不需要再按一次才能松开。适用于方向、DEL、灯泡、PgUp、PgDn 这类会持续报告按住的键盘键</li>
+<li>修正「保持按下 + 滚轮」按住时 Ctrl 反复开关、滚轮断续的问题：按住期间的重复按下不再被当成「又按了一次」</li>
+<li>按住期间按其他键仍然只松手、不执行那个键；打断后不松手也不会自己重新按回去</li>
+<li>说明页区分两类按键：麦克风、OK、播放、返回在遥控器上不报告松手，仍是按一次开始、再按一次结束</li></ul></div>
+<div class="ver-block"><div class="ver-head"><span class="ver-tag">v0.0.5</span><span class="ver-date">2026-12-03</span></div><ul><li><strong>麦克风键按下即录音，同时把光标置入输入框</strong>：大多数应用里（Edge、WorkBuddy、记事本、网页回复框等），按完就能开口，松手后文字直接落在框里，不再丢字</li>
 <li>少数应用（如微信）不对外暴露输入框控件信息，无法置入光标：照常录音，识别结果由输入法放进剪贴板，按 <code>Ctrl+V</code> 贴上即可</li>
 <li>支持更多输入场景：网页里没有 role 的 contenteditable 编辑框、Win11 记事本的编辑区都能置入光标</li>
 <li>修正自定义模式下配置了语音键却不生效的问题：此前该路径注入的按键带内部标记，微信输入法不认；配置为语音组合的按键改走语音通道，同时获得自动置入光标</li></ul></div>
@@ -808,7 +812,7 @@ window.G10S_READONLY = [{"id": "power", "label": "电源", "key": "power", "side
     return document.querySelectorAll('#customLeft .custom-card, #customRight .custom-card');
   }
 
-  var HOLD_TIP = '这个地方是保持键盘上对应的快捷键持续按下的状态，并且再次点击或者点击任意其他按键会视为松手。';
+  var HOLD_TIP = '勾选后：按住这个键就一直执行右侧动作，松手即停（方向、DEL、灯泡、PgUp、PgDn 这类键盘键）。麦克风、OK、播放、返回这几个键遥控器不发「松手」信号，只能按一次开始、再按一次结束。按住期间按其他任何键只会松手，那个键本身不执行。';
 
   function makeCards(cfg) {
     [cLeft, cRight].forEach(function (side) { side.innerHTML = ''; });

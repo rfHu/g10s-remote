@@ -54,6 +54,7 @@ RIDEV_NOLEGACY = 0x00000004   # 不让系统为该集合生成传统键鼠事件
 MAGIC_EXTRA = 0x47475331      # "GGS1"：给我们自己 SendInput 出来的事件打的标记
 WM_INPUT = 0x00FF
 WM_APP_KEYMAP = 0x8001        # 钩子把「命中的按键」转发给消息循环处理
+WM_APP_HOLD_UP = 0x8003       # 钩子把「保持按下键的松开」转发给消息循环
 WM_TRAYICON = 0x8002          # 托盘图标的回调消息
 WM_TIMER = 0x0113             # 定时器（用于区分托盘单击与双击）
 WM_COMMAND_ = 0x0111
@@ -71,6 +72,7 @@ MF_GRAYED = 0x0002               # 置灰且不可点（自定义模式未开启
 # 这段时间内没有第二次点击才算单击。双击时间由系统决定（默认 500ms），
 # 350ms 足以区分，又不会让单击感觉拖沓。
 TIMER_SINGLE_CLICK = 1
+TIMER_HOLD_WATCH = 2          # 保持按下的兜底：迟迟收不到松开就自己释放
 _PENDING_CLICK = False
 AUTOSTART_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_NAME = "G10S-Remote"
@@ -121,12 +123,14 @@ MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP = 0x0008, 0x0010
 MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP = 0x0020, 0x0040
 WHEEL_DELTA = 120
 WHEEL_MIN_INTERVAL = 0.09     # 滚轮最小间隔，防止按住时滚得飞快
+HOLD_WHEEL_INTERVAL = 0.15    # 按住期间重复滚轮的间隔：比手动连点慢，免得一按就缩到底
 MODE_ORDER = ("edit", "watch", "custom")
 MODE_LABEL = {"edit": "对话模式", "watch": "观看模式", "custom": "自定义模式"}
 KEY_MODE = "edit"             # edit=对话；watch=观看；custom=按用户配置自行改键
 CUSTOM_CFG = custom_mode.default_config()   # 启动时由 load_config() 覆盖
 CUSTOM_CONSUMER_ACTIONS = {}                # consumer usage -> action（OK / 麦克风）
 CUSTOM_MOUSE_ACTIONS = {}                   # 鼠标左键 -> action（飞鼠开时的 OK）
+HOLD_VK_CODES = set()                       # 勾了保持按下、走键盘页的源键 VK（钩子认松开用）
 CONTROL = None                              # 说明页的本机控制服务
 VK_RETURN = 0x0D
 VK_ESCAPE = 0x1B
@@ -348,12 +352,12 @@ _last_wheel = 0.0
 _last_wheel_log = 0.0
 
 
-def tap_wheel(delta):
+def tap_wheel(delta, min_gap=None):
     """发一格鼠标滚轮。带间隔节流：方向键按住会以约 30 次/秒重复，
     不节流的话滚屏会快到无法阅读。"""
     global _last_wheel
     now = time.time()
-    if now - _last_wheel < WHEEL_MIN_INTERVAL:
+    if now - _last_wheel < (min_gap or WHEEL_MIN_INTERVAL):
         return False
     _last_wheel = now
     i = INPUT()
@@ -369,9 +373,9 @@ def tap_wheel(delta):
     return True
 
 
-def wheel_ready():
+def wheel_ready(min_gap=None):
     """节流判断放在按修饰键之前：不该滚的这一次不要白按/白松 Shift。"""
-    return time.time() - _last_wheel >= WHEEL_MIN_INTERVAL
+    return time.time() - _last_wheel >= (min_gap or WHEEL_MIN_INTERVAL)
 
 
 def tap_mouse(button):
@@ -427,6 +431,8 @@ def install_custom_actions(cfg):
     CUSTOM_CONSUMER_ACTIONS.update(consumer_table)
     CUSTOM_MOUSE_ACTIONS.clear()
     CUSTOM_MOUSE_ACTIONS.update(mouse_table)
+    HOLD_VK_CODES.clear()
+    HOLD_VK_CODES.update(custom_mode.hold_vk_codes(CUSTOM_CFG))
 
 
 def apply_custom_config(cfg):
@@ -480,10 +486,17 @@ def run_action(act):
             else:
                 voice_start()
             return
+        if HELD.blocked == src_id:
+            # 这次按住已经被别的键收尾过了，后面那串重复按下不再重新开始，等它松开
+            return
         if HELD.active and HELD.source == src_id:
-            HELD.release("再次按下")
-        else:
-            HELD.press(src_id, mods, main_vk)
+            # 键盘页按住时系统每约 30ms 就重复发一次「按下」，这不是「又按了一次」，
+            # 而是同一次按住还在继续。Ctrl 已经按住了，不能重复注入、更不能释放。
+            # 直接往下走，让同一条绑定里的滚轮等子动作照常执行——持续缩放靠的就是这里。
+            # 结束只由松开（WM_APP_HOLD_UP）触发。
+            HELD.touch()
+            return
+        HELD.press(src_id, mods, main_vk)
         return
     elif kind == "chord":
         mods, main_vk = target
@@ -498,16 +511,23 @@ def run_action(act):
         tap_chord(mods, main_vk)
     elif kind == "wheel":
         mods, delta = target
-        if not wheel_ready():
+        # 按住保持键期间，系统每 30ms 就催一次，这里用更宽的间隔，
+        # 否则一按下去屏幕就缩到底了；手动连点仍走原来的 90ms。
+        repeat = HELD.active and HELD.source == src_id
+        gap = HOLD_WHEEL_INTERVAL if repeat else None
+        if not wheel_ready(gap):
             return
         injected = press_action_mods(mods)
         try:
-            if not tap_wheel(delta):
+            if not tap_wheel(delta, gap):
                 return
         finally:
             release_action_mods(injected)
     elif kind == "button":
         mods, button = target
+        if HELD.active and HELD.source == src_id:
+            # 按住期间的重复按下：鼠标键只能点一次，否则会变成连点（右键=反复弹菜单）
+            return
         injected = press_action_mods(mods)
         try:
             tap_mouse(button)
@@ -903,6 +923,14 @@ class HeldAction:
         self.mods = ()
         self.vk = 0
         self.since = 0.0
+        self.last_seen = 0.0          # 最后一次收到这个源键「按下」的时刻
+        # 被别的键打断、但手指还按着的源键：在收到它的松开之前，不允许重新开始，
+        # 否则打断之后那串重复按下会把 Ctrl 又按回去。
+        self.blocked = None
+
+    def touch(self):
+        """按住期间的重复按下：只刷新心跳，供兜底超时判断。"""
+        self.last_seen = time.time()
 
     def press(self, source, mods, vk):
         if not self.lock.acquire(timeout=0.15):
@@ -920,6 +948,11 @@ class HeldAction:
             self.mods = tuple(mods)
             self.vk = vk
             self.since = time.time()
+            self.last_seen = self.since
+            # 兜底定时器：万一「松开」那条没送到（消息队列被拖、设备断开、切了模式），
+            # 不能让 Ctrl 永远按着。按住期间重复按下会刷新 last_seen，正常使用不会误释放。
+            if HWND:
+                u32.SetTimer(HWND, TIMER_HOLD_WATCH, 500, None)
             label = custom_mode.SOURCE_BY_ID.get(source, {}).get("label", source)
             log("保持按下开始：%s" % label)
             return True
@@ -944,6 +977,8 @@ class HeldAction:
         self.active = False
         mods, vk = self.mods, self.vk
         self.source, self.mods, self.vk = None, (), 0
+        if HWND:
+            u32.KillTimer(HWND, TIMER_HOLD_WATCH)
         try:
             _send(vk, up=True, ext=vk in HOLD_EXTENDED_VKS, extra=MAGIC_EXTRA)
             time.sleep(0.012)
@@ -968,8 +1003,10 @@ def interrupt_held(src_id, reason="被其他按键打断"):
     if not HELD.active:
         return False
     if src_id is not None and src_id == HELD.source:
-        return False                      # 同一源键交给 run_action 做 toggle
+        return False                      # 同一源键交给 run_action 处理
+    stuck = HELD.source                   # release 之后 source 会被清空，先记下
     HELD.release(reason)
+    HELD.blocked = stuck
     return True
 
 
@@ -1586,6 +1623,12 @@ def low_level_proc(n_code, w_param, l_param):
                     return 1
             except Exception as e:
                 log("抢占逻辑出错: %r" % (e,))
+        # 「保持按下」的键松开：这是唯一能判定「按住结束」的时刻。
+        # 键盘页按住时系统每约 30ms 重复发一次按下，期间不会有松开；
+        # 松手才来这一条。只转发，不拦截，让系统照常处理松开。
+        if w_param in (0x0101, 0x0105) and KEY_MODE == "custom" \
+                and kb.vkCode in HOLD_VK_CODES and HWND:
+            u32.PostMessageW(HWND, WM_APP_HOLD_UP, kb.vkCode, 0)
         # 观看模式下，上/下键不发给系统，改成滚轮（这条是特殊行为，不进映射表）
         if KEY_MODE == "watch" and kb.vkCode in (VK_UP, VK_DOWN):
             if w_param in (0x0100, 0x0104) and HWND:
@@ -1654,6 +1697,23 @@ def wndproc(hwnd, msg, wparam, lparam):
         if _PENDING_CLICK:
             _PENDING_CLICK = False
             toggle_mode()
+        return 0
+    if msg == WM_TIMER and wparam == TIMER_HOLD_WATCH:
+        # 兜底：按住期间重复按下会不断刷新 last_seen，所以这里不会误释放；
+        # 只有松开事件真的丢了才会走到释放。
+        if HELD.active:
+            if time.time() - HELD.last_seen > 2.0:
+                HELD.release("超过 2 秒没收到按住信号")
+            else:
+                u32.SetTimer(hwnd, TIMER_HOLD_WATCH, 500, None)
+        return 0
+    if msg == WM_APP_HOLD_UP:
+        src = "vk:0x%02X" % wparam
+        if HELD.blocked == src:
+            HELD.blocked = None          # 松开了，这颗键恢复正常
+            return 0
+        if HELD.active and HELD.source == src:
+            HELD.release("松手")
         return 0
     if msg == WM_COMMAND_:               # 菜单项也可走 WM_COMMAND 投递
         handle_menu(wparam & 0xFFFF)

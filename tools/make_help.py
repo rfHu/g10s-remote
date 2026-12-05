@@ -676,7 +676,7 @@ TPL = """<!DOCTYPE html>
       <svg class="wires" aria-hidden="true"></svg>
     </div>
     <div class="custom-status" id="customStatus"></div>
-    <p class="foot">灰色卡片显示出厂默认行为；不可改的按钮也一并列出，标题已注明。未设置的按键在自定义模式下保持原生行为。勾选「保持按下」后：第一次按该键保持按下，再按一次松开；期间按其他任何键只松开、那个键本身不执行。</p>
+    <p class="foot">灰色卡片显示出厂默认行为；不可改的按钮也一并列出，标题已注明。未设置的按键在自定义模式下保持原生行为。勾选「保持按下」后：按住该键就持续执行右侧动作，松手即停；按住期间按其他任何键只松开、那个键本身不执行。麦克风、OK、播放、返回这几个键遥控器不报告松手，仍是按一次开始、再按一次结束。</p>
   </section>
 
   <section id="p5">
@@ -953,7 +953,7 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
     return document.querySelectorAll('#customLeft .custom-card, #customRight .custom-card');
   }
 
-  var HOLD_TIP = '这个地方是保持键盘上对应的快捷键持续按下的状态，并且再次点击或者点击任意其他按键会视为松手。';
+  var HOLD_TIP = '勾选后：按住这个键就一直执行右侧动作，松手即停（方向、DEL、灯泡、PgUp、PgDn 这类键盘键）。麦克风、OK、播放、返回这几个键遥控器不发「松手」信号，只能按一次开始、再按一次结束。按住期间按其他任何键只会松手，那个键本身不执行。';
 
   function makeCards(cfg) {
     [cLeft, cRight].forEach(function (side) { side.innerHTML = ''; });

@@ -238,9 +238,10 @@ def build_tables(cfg):
                 else:
                     sub_actions.append(("chord", (mods, action["vk"]), label))
             elif action["kind"] == "wheel":
-                sub_actions.append(("wheel", (mods, action["delta"]), label))
+                # 带上源键 ID：按住期间要靠它认出「这是同一次按住的重复」。
+                sub_actions.append(("wheel", (mods, action["delta"]), label, src_id))
             elif action["kind"] == "button":
-                sub_actions.append(("button", (mods, action["button"]), label))
+                sub_actions.append(("button", (mods, action["button"]), label, src_id))
         if not sub_actions:
             continue
         action = (sub_actions[0] if len(sub_actions) == 1
@@ -257,6 +258,23 @@ def build_tables(cfg):
 def hold_sources(cfg):
     """当前配置了保持按下的源键 ID 集合。"""
     return {sid for sid, e in cfg.get("bindings", {}).items() if e.get("hold")}
+
+
+def hold_vk_codes(cfg):
+    """勾了保持按下、且走键盘页的源键 VK 集合。
+
+    只有这些键才需要「松开」通知：键盘页按住时系统每约 30ms 发一次按下、
+    松手时发一次松开；消费者页（麦克风等）按下约 100ms 就归零、之后静默，
+    根本等不到松开，所以不能进这个集合。
+    """
+    codes = set()
+    for sid, entry in cfg.get("bindings", {}).items():
+        if not entry.get("hold"):
+            continue
+        src = SOURCE_BY_ID.get(sid)
+        if src is not None and src["channel"] == "vk":
+            codes.add(src["code"])
+    return codes
 
 
 # ---------------- 快捷键捕获 ----------------
