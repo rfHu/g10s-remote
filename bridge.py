@@ -2208,28 +2208,43 @@ def focus_help_window():
     return False
 
 
+def ensure_help_server():
+    """启动说明页的本机服务；已在跑就直接返回它。
+
+    0.0.6 起改成**随程序启动就起**，不再等用户打开说明页。原因：程序退出后
+    说明页会挂一层「桥接程序已退出」的遮罩，页面靠每 1.5 秒轮询 /api/alive
+    自己发现服务回来了再 location.reload()；服务若懒启动，用户重启程序后
+    这一页会一直挂着遮罩（12-06 实测，用户以为「自动恢复」没用）。
+    端口固定 48733，被占用时 ControlServer 内部会退回随机端口并在日志说明。
+    """
+    global CONTROL
+    if CONTROL is not None:
+        return CONTROL
+    base = getattr(sys, "_MEIPASS", BASE_DIR)
+    help_path = os.path.join(base, "help.html")
+    if not os.path.exists(help_path):
+        log("找不到按键说明 help.html（打包时漏了 --add-data？）")
+        return None
+    CONTROL = custom_mode.ControlServer(
+        help_path, on_config_saved=apply_custom_config, on_event=log,
+        on_set_mode=set_mode_from_help, on_get_mode=lambda: KEY_MODE,
+        port=HELP_PORT, token=help_token())
+    CONTROL.start()
+    if CONTROL.port_note:
+        log(CONTROL.port_note)
+    log("说明页本机服务已启动：127.0.0.1:%d" % CONTROL.port)
+    return CONTROL
+
+
 def open_help():
     """打开按键说明页；已经开着就不再新开，改为切到那个窗口。
 
     改键页需要回写配置、还要桥接程序代为捕获快捷键，所以说明页由本机
     127.0.0.1 提供（同源访问，不会有 file:// 的跨域问题），不对公网监听。
     """
-    global CONTROL
     try:
-        if CONTROL is None:
-            base = getattr(sys, "_MEIPASS", BASE_DIR)
-            help_path = os.path.join(base, "help.html")
-            if not os.path.exists(help_path):
-                log("找不到按键说明 help.html（打包时漏了 --add-data？）")
-                return
-            CONTROL = custom_mode.ControlServer(
-                help_path, on_config_saved=apply_custom_config, on_event=log,
-                on_set_mode=set_mode_from_help, on_get_mode=lambda: KEY_MODE,
-                port=HELP_PORT, token=help_token())
-            CONTROL.start()
-            if CONTROL.port_note:
-                log(CONTROL.port_note)
-            log("说明页本机服务已启动：127.0.0.1:%d" % CONTROL.port)
+        if ensure_help_server() is None:
+            return
         if CONTROL.page_alive(HELP_ALIVE_WINDOW):
             if focus_help_window():
                 log("说明页已开着，已切到该窗口（未新开标签）")
@@ -2605,6 +2620,11 @@ def main():
         for src in sorted(INTERCEPT_ONLY):
             log("已拦截 0x%02X（吃掉原生键，动作由消费者页报文触发）" % src)
         log("当前模式：%s" % mode_text())
+
+    # 说明页的本机服务：随程序启动就起。程序退出后页面会挂「已退出」遮罩，
+    # 只有服务重新可连时它才会自己刷新恢复；服务懒启动的话，重启程序后
+    # 那一页会一直挂着（12-06 实测）。端口固定，绑不上会自动换随机端口。
+    ensure_help_server()
 
     if CFG.dry_run:
         log("dry-run：不注入任何按键，3 秒后退出")
