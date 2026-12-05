@@ -274,18 +274,24 @@ def tap_right_click():
         time.sleep(0.01)
 
 
-def tap_chord(mods, vk):
-    """按住若干修饰键再敲一个键，然后按反序松开。"""
+def tap_chord(mods, vk, fast=False):
+    """按住若干修饰键再敲一个键，然后按反序松开。
+
+    fast 用于按住连发：正常节奏一圈 12/15/12/8ms 共约 47ms，会把连发拖到
+    20 次/秒，达不到系统键盘的 30 次/秒。压缩到 4/6/5/3ms 后一圈约 18ms。
+    """
+    d0, d1, d2, d3 = ((0.004, 0.006, 0.005, 0.003) if fast
+                      else (0.012, 0.015, 0.012, 0.008))
     for m in mods:
         _send(m)
-        time.sleep(0.012)
+        time.sleep(d0)
     _send(vk)
-    time.sleep(0.015)
+    time.sleep(d1)
     _send(vk, up=True)
-    time.sleep(0.012)
+    time.sleep(d2)
     for m in reversed(mods):
         _send(m, up=True)
-        time.sleep(0.008)
+        time.sleep(d3)
 
 
 def alt_tab_open():
@@ -441,7 +447,7 @@ def apply_custom_config(cfg):
            len(CUSTOM_CFG.get("bindings", {}))))
 
 
-def run_action(act):
+def run_action(act, quiet=False, fast=False):
     """钩子与 Raw Input 共用的动作执行口，只在消息循环线程调用。
 
     动作元组固定三项：(kind, target, 文案)。
@@ -449,11 +455,14 @@ def run_action(act):
     「按住持续」不在这里做任何状态管理：键盘页按键被按住时，系统每约 30ms
     就发一条「按下」，每次照常执行一遍动作即可；松手后事件停止，动作自然停。
     v0.0.5 的「保持按下」锁存机制在 0.0.6 里整个删掉了。
+
+    quiet/fast 只给音量键的按住连发用：连发每秒要跑 30 次，不能每次都写日志，
+    组合键也要压缩两次注入之间的间隔才追得上系统键盘的节奏。
     """
     kind, target, text = act
     if kind == "multi":
         for sub in target:
-            run_action(sub)
+            run_action(sub, quiet=quiet, fast=fast)
         return
     elif kind == "right_click":
         tap_right_click()
@@ -471,7 +480,7 @@ def run_action(act):
         return
     elif kind == "chord":
         mods, main_vk = target
-        tap_chord(mods, main_vk)
+        tap_chord(mods, main_vk, fast=fast)
     elif kind == "wheel":
         mods, delta = target
         if not wheel_ready():
@@ -495,7 +504,8 @@ def run_action(act):
         tap_paste()
     else:
         tap_key(target, ext=target in EXTENDED_VKS)
-    log("%s" % text)
+    if not quiet:
+        log("%s" % text)
 
 
 def mode_text():
@@ -538,6 +548,9 @@ def set_mode(mode):
         VOICE.release_fast("切换模式")
     if ALT_TAB_ARMED:
         alt_tab_cancel("切换模式")
+    # 切模式时连发必须停：否则旧模式的动作会在新模式里继续发
+    stop_volume_repeat("切换模式")
+    end_volume_session()
     KEY_MODE = mode
     log("已切换到：%s" % mode_text())
     refresh_tray()
@@ -567,6 +580,8 @@ def preempt_stages(vk):
     （不加锁，只发两条带 20ms 间隔的 keyup）。
     """
     consumed = False
+    # 按了任何键都算「不再按住那颗音量键」：连发立刻停（守卫照常收尾）
+    stop_volume_repeat("其他按键")
     if VOICE.held:
         # 不排除修饰键：用户要求「说话时按任何键都算松手」，Ctrl/Shift/Alt 也算。
         # 之所以敢放开，是因为注入的 Ctrl/Win 按下事件到达钩子时 held 仍是 False
@@ -1325,79 +1340,233 @@ def work_loop():
             log("后台任务出错: %r" % (e,))
 
 
-# ---------------- 音量键改建：把音量写回原值 ----------------
-# 系统在 HID 消费者页那一层就把音量改了（方案 6.4：钩子里 0 条 0xAF/0xAE），
-# 没有拦截机会，只能事后回拨。实测（6.3）：报文到达那一刻读到的还是变化前的值；
-# 一次按键固定变 2 个点；按住时系统每秒约 15 步自动重复，而我们只收到 1 条报文。
-VOL_GUARD_INTERVAL = 0.06    # 比系统 66ms 一步略快，才能把上一步盖回去
-VOL_GUARD_TIMEOUT = 2.0      # 收不到 0x0000 的兜底（丢报文、设备断开）
+# ---------------- 音量键改建：守住原音量 + 按住连发 ----------------
+# 报文实测（tools/volhold_probe.py，6.5 秒长按）：按住期间设备只发 1 条「按下」，
+# 松手才发 1 条 0x0000 —— 它不像键盘页那样每 30ms 连发。看到的音量一直在变，
+# 是 Windows 自己在 HID 驱动层按约 15 步/秒改，设备一条都没有补发。
+# 所以这两件事都得程序自己补：
+#   1. 动作连发：按下时执行一次，之后按系统键盘的重复节奏补发，收到 0x0000 停；
+#   2. 音量守住：改建后系统仍会先改音量，只能在按住期间反复写回。
+VOL_GUARD_INTERVAL = 0.03    # 系统约 66ms 一步，必须比它快才盖得回去
+VOL_SETTLE = 0.40            # 松手后再守一会儿，收掉系统队列里剩余的步
+VOL_SESSION_MAX = 20.0       # 收不到归零时的兜底（丢报文、设备断开）
+VOL_IDLE_POLL = 0.5          # 空闲时只读不写，跟随物理键盘/系统面板的改动
 
 _VOL_LOCK = threading.Lock()
-_VOL_GUARD = None            # {"usage": int, "target": 原值, "deadline": float}
+_VOL_SESSION = None          # {"target": 原值, "stop_at": 收尾时刻}
+_VOL_BASELINE = [None]       # 最近一次稳定音量：空闲时刷新，按住期间冻结
+_VOL_ENDED_AT = [0.0]        # 上一次守住结束的时刻（收尾后短时间内不信读数）
 _VOL_WAKE = threading.Event()
 
 
-def start_volume_guard(usage, target):
-    """按住音量键期间守住原值。连续按同一个键只保留最后一次的目标值。"""
-    global _VOL_GUARD
+def volume_baseline():
+    return _VOL_BASELINE[0]
+
+
+def start_volume_session():
+    """按住音量键：开始守住基准音量，返回目标值（取不到返回 None）。
+
+    目标取空闲时维护的基准，**不在这一刻现读**。0.0.6 首版每条报文都现读，
+    读到的是「系统已经改下去的值」，于是 24%→14%→12% 一路棘轮下滑。
+    """
+    global _VOL_SESSION
+    target = _VOL_BASELINE[0]
+    if target is None:
+        target = get_volume()            # 启动后还没轮询过，退一步现读
+    if target is None:
+        return None
     with _VOL_LOCK:
-        _VOL_GUARD = {"usage": usage, "target": target,
-                      "deadline": time.time() + VOL_GUARD_TIMEOUT}
+        _VOL_SESSION = {"target": target,
+                        "stop_at": time.time() + VOL_SESSION_MAX}
     _VOL_WAKE.set()
+    return target
 
 
-def stop_volume_guards():
-    """收到归零报文（松手）：立刻收尾（写回一次）后停掉。"""
+def end_volume_session():
+    """收到归零（松手）：再守 VOL_SETTLE 秒，然后写一次、读回校验。"""
     with _VOL_LOCK:
-        if _VOL_GUARD is None:
+        if _VOL_SESSION is None:
             return
-        _VOL_GUARD["deadline"] = 0.0
+        _VOL_SESSION["stop_at"] = min(_VOL_SESSION["stop_at"],
+                                      time.time() + VOL_SETTLE)
     _VOL_WAKE.set()
 
 
 def volume_guard_loop():
-    """常驻线程：按住音量键期间反复写回原值。
+    """常驻线程：按住期间反复写回基准；空闲时只读、跟随外部改动。
 
     不放在主线程 —— COM 调用会拖住低级钩子回调（超 300ms 会被系统摘钩）；
     也不每次按键新建线程 —— 那样每按一下都要重建一次 COM 端点。
     """
-    global _VOL_GUARD
+    global _VOL_SESSION
+    last_dev_check = 0.0
     while True:
         try:
             with _VOL_LOCK:
-                g = _VOL_GUARD
-            if g is None:
-                _VOL_WAKE.wait(1.0)
+                s = _VOL_SESSION
+            if s is None:
+                _VOL_WAKE.wait(VOL_IDLE_POLL)
+                _VOL_WAKE.clear()
+                now = time.time()
+                # 插拔耳机/蓝牙后缓存的端点会指向旧设备，定期重建一次
+                # （静音键那边也有同样的检查，各线程各一份端点）
+                if now - last_dev_check > 2.0:
+                    last_dev_check = now
+                    refresh_endpoint_if_changed(reset_baseline=False)
+                # 空闲只读不写：用户用物理键盘调音量时基准要跟着走，
+                # 否则下一次按音量键会把他自己调的数值顶回去。
+                # 刚收尾的 1.5 秒内先不跟：系统队列里若还有迟到的步，
+                # 跟上去就等于把漏掉的那一格固化成了新基准。
+                v = get_volume()
+                if v is not None and now - _VOL_ENDED_AT[0] > 1.5:
+                    _VOL_BASELINE[0] = v
+                continue
+            if time.time() < s["stop_at"]:
+                set_volume(s["target"])      # 无条件写回，不依赖「读到偏离」
+                _VOL_WAKE.wait(VOL_GUARD_INTERVAL)
                 _VOL_WAKE.clear()
                 continue
-            if time.time() >= g["deadline"]:
-                set_volume(g["target"])          # 最后一次写回
-                with _VOL_LOCK:
-                    if _VOL_GUARD is g:
-                        _VOL_GUARD = None
-                continue
-            set_volume(g["target"])              # 无条件写回，不依赖「读到偏离」
-            _VOL_WAKE.wait(VOL_GUARD_INTERVAL)
-            _VOL_WAKE.clear()
+            # 收尾：写回 + 读回校验，把系统队列里剩下的步也盖掉
+            ok = False
+            for _ in range(6):
+                set_volume(s["target"])
+                v = get_volume()
+                if v is not None and abs(v - s["target"]) <= 0.6:
+                    ok = True
+                    break
+                time.sleep(0.05)
+            with _VOL_LOCK:
+                if _VOL_SESSION is s:
+                    _VOL_SESSION = None
+            if ok:
+                _VOL_BASELINE[0] = s["target"]
+            _VOL_ENDED_AT[0] = time.time()
+            log("音量守住：回到 %.0f%%%s"
+                % (s["target"], "" if ok else "（校验未通过，可能被外部改动）"))
         except Exception as e:
             log("[volume] 回拨线程出错: %r" % (e,))
             time.sleep(0.2)
 
 
-def handle_volume_key(usage):
-    """遥控器音量 + / -：改建 + 回拨。
+# ---------------- 音量键按住连发 ----------------
+# 设备不会连发，所以按住时由程序按系统键盘的重复节奏补发。
+# 延迟与间隔直接读系统设置（控制面板 → 键盘 → 重复延迟 / 重复速度），
+# 用户改了系统节奏，遥控器跟着变。
+SPI_GETKEYBOARDDELAY = 0x0016
+SPI_GETKEYBOARDSPEED = 0x000A
 
-    两条规则（0.0.6 方案 5.4）：
-    1. 回拨只对「改建过」的音量键生效；没配动作就一个字节都不碰。
+REPEAT_SKIP_KINDS = {"voice", "toggle_mode"}   # 连发会把它们点成开关，来回切换
+
+
+def keyboard_repeat_params():
+    """(首次延迟 ms, 重复间隔 ms)，取自系统键盘设置。"""
+    delay_idx = wintypes.UINT()
+    speed = wintypes.UINT()
+    delay_ms, interval = 500.0, 33.3
+    try:
+        if u32.SystemParametersInfoW(SPI_GETKEYBOARDDELAY, 0,
+                                     ctypes.byref(delay_idx), 0):
+            delay_ms = (delay_idx.value + 1) * 250.0     # 0~3 → 250/500/750/1000ms
+        if u32.SystemParametersInfoW(SPI_GETKEYBOARDSPEED, 0,
+                                     ctypes.byref(speed), 0):
+            rate = 2.5 + speed.value * 27.5 / 31.0       # 2.5~30 次/秒
+            interval = 1000.0 / rate
+    except Exception as e:
+        log("[repeat] 读系统键盘设置失败，用默认 500ms/33ms: %r" % (e,))
+    return delay_ms, interval
+
+
+_REPEAT_LOCK = threading.Lock()
+_REPEAT = {"act": None, "next": 0.0, "interval": 0.033, "until": 0.0}
+_REPEAT_WAKE = threading.Event()
+
+
+def repeatable(act):
+    kind, target, _ = act
+    if kind in REPEAT_SKIP_KINDS:
+        return False
+    if kind == "multi":
+        return all(repeatable(sub) for sub in target)
+    return True
+
+
+def start_volume_repeat(act):
+    """按下音量键后挂上连发；不可连发的类型（语音/切模式）只执行一次。"""
+    if not repeatable(act):
+        return
+    delay_ms, interval_ms = keyboard_repeat_params()
+    now = time.time()
+    with _REPEAT_LOCK:
+        _REPEAT.update({"act": act,
+                        "next": now + delay_ms / 1000.0,
+                        "interval": interval_ms / 1000.0,
+                        "until": now + VOL_SESSION_MAX})
+    _REPEAT_WAKE.set()
+
+
+def stop_volume_repeat(reason=""):
+    with _REPEAT_LOCK:
+        if _REPEAT["act"] is None:
+            return
+        _REPEAT["act"] = None
+    _REPEAT_WAKE.set()
+
+
+def volume_repeat_loop():
+    """常驻线程：按住音量键期间按系统节奏补发动作。
+
+    注入一轮约 18ms（fast 版组合键），所以间隔取系统设置值；
+    注入耗时超过间隔时会自然退化成「接着发」，不会堆积。
+    """
+    while True:
+        try:
+            with _REPEAT_LOCK:
+                act = _REPEAT["act"]
+                nxt = _REPEAT["next"]
+                interval = _REPEAT["interval"]
+                until = _REPEAT["until"]
+            if act is None:
+                _REPEAT_WAKE.wait(0.5)
+                _REPEAT_WAKE.clear()
+                continue
+            now = time.time()
+            if now >= until:
+                stop_volume_repeat("超时")
+                continue
+            if now >= nxt:
+                run_action(act, quiet=True, fast=True)
+                with _REPEAT_LOCK:
+                    if _REPEAT["act"] is act:      # 期间没被别的按键停掉
+                        _REPEAT["next"] = time.time() + interval
+                continue
+            _REPEAT_WAKE.wait(min(0.008, nxt - now))
+            _REPEAT_WAKE.clear()
+        except Exception as e:
+            log("[repeat] 连发线程出错: %r" % (e,))
+            stop_volume_repeat("出错")
+            time.sleep(0.05)
+
+
+def handle_volume_key(usage):
+    """遥控器音量 + / -：改建动作 + 按住连发 + 守住原音量。
+
+    这颗键按住时设备只发一条报文（实测 6.5 秒长按也只有 1 条），所以：
+      · 动作只执行一次不够 → 交给 volume_repeat_loop 按系统键盘节奏补发；
+      · 系统仍会按自己的节奏改音量 → 交给 volume_guard_loop 按住期间守回基准。
+
+    两条规则不变（0.0.6 方案 5.4）：
+    1. 只对「改建过」的音量键介入；没配动作就一个字节都不碰。
     2. 语音进行中按它 → 结束语音，改建的动作不执行（和所有键一致）。
     """
     global _last_vol_log
+    sign = "+" if usage == USAGE_VOL_UP else "-"
     act = CUSTOM_CONSUMER_ACTIONS.get(usage) if KEY_MODE == "custom" else None
     cut_voice = False
     if VOICE.held:
         VOICE.release("被音量键打断")
         cut_voice = True
     if act is None:
+        stop_volume_repeat("未改建")
         if CONSUMER_OWNED:
             # --own 把系统默认行为一起关掉了，补发等价的原生 VK 才听得到音量变化
             tap_key(VK_VOLUME_UP if usage == USAGE_VOL_UP else VK_VOLUME_DOWN,
@@ -1405,20 +1574,20 @@ def handle_volume_key(usage):
         now = time.time()
         if now - _last_vol_log > 1.0:
             _last_vol_log = now
-            log("音量%s（未改建，原样交给系统）" % ("+" if usage == USAGE_VOL_UP else "-"))
+            log("音量%s（未改建，原样交给系统）" % sign)
         return
-    v0 = get_volume()                    # 报文到达这一刻系统还没改（方案 6.3）
+    target = start_volume_session()
     if not cut_voice:
         run_action(act)
-    if v0 is not None:
-        start_volume_guard(usage, v0)
+        start_volume_repeat(act)
     now = time.time()
     if now - _last_vol_log > 1.0:
         _last_vol_log = now
-        log("音量%s → 改建动作%s（音量守回 %s）"
-            % ("+" if usage == USAGE_VOL_UP else "-",
-               "（本次只用于结束语音）" if cut_voice else "",
-               "%.0f%%" % v0 if v0 is not None else "失败"))
+        held_text = "" if cut_voice or not repeatable(act) else "，按住连发"
+        log("%s%s；音量守回 %s"
+            % (act[2] if not cut_voice else "音量%s 只用于结束语音" % sign,
+               held_text,
+               "%.0f%%" % target if target is not None else "失败"))
 
 
 def on_raw_input(lparam):
@@ -1448,6 +1617,7 @@ def on_raw_input(lparam):
             return
         flags = int.from_bytes(raw[off + 4:off + 6], "little")
         if KEY_MODE == "custom" and (flags & RI_MOUSE_LEFT_BUTTON_DOWN):
+            stop_volume_repeat("OK 键")
             if VOICE.held:
                 VOICE.release("被 OK 键打断")
                 return
@@ -1480,6 +1650,8 @@ def on_raw_input(lparam):
     if usage in (USAGE_VOL_UP, USAGE_VOL_DOWN):
         handle_volume_key(usage)
         return
+    # 按了别的键：音量键的按住连发到此为止（连发只在「正按着它」时有效）
+    stop_volume_repeat("其他按键")
     # 自定义模式：OK/麦克风优先走用户配置；没配就保持原生（系统本来就丢弃）。
     if KEY_MODE == "custom":
         act = CUSTOM_CONSUMER_ACTIONS.get(usage)
@@ -1499,10 +1671,11 @@ def on_raw_input(lparam):
                 voice_start()
     elif usage == 0:
         # 归零报文就是消费者页的「松手」：语音 hold 模式在这里收尾，
-        # 音量回拨也到此为止（不再需要继续守住原值）。
+        # 音量键的按住连发到这里停，音量守卫再守 VOL_SETTLE 秒收尾。
         if CFG.voice_mode == "hold":
             VOICE.release()
-        stop_volume_guards()
+        stop_volume_repeat("松手")
+        end_volume_session()
     elif usage == USAGE_MUTE:
         # 语音进行中：这个键只用来结束语音，不切换模式。
         # 两条通道谁先到不确定，两边都覆盖：
@@ -1636,6 +1809,9 @@ u32.DefWindowProcW.restype = ctypes.c_ssize_t
 # 完整声明签名：句柄类参数若走默认的 c_int，x64 下会被判成「int too long to convert」
 u32.SetTimer.argtypes = (wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p)
 u32.SetTimer.restype = ctypes.c_size_t
+u32.SystemParametersInfoW.argtypes = (wintypes.UINT, wintypes.UINT,
+                                      ctypes.c_void_p, wintypes.UINT)
+u32.SystemParametersInfoW.restype = wintypes.BOOL
 u32.KillTimer.argtypes = (wintypes.HWND, ctypes.c_size_t)
 u32.KillTimer.restype = wintypes.BOOL
 u32.CreateWindowExW.argtypes = (wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR,
@@ -2263,6 +2439,10 @@ def main():
     threading.Thread(target=work_loop, name="mute-worker", daemon=True).start()
     # 音量回拨也放后台：按住音量键期间要反复写回原值，不能占主线程
     threading.Thread(target=volume_guard_loop, name="volume-guard", daemon=True).start()
+    # 按住连发同样是后台线程：注入一轮约 18ms，放主线程会拖住钩子回调
+    threading.Thread(target=volume_repeat_loop, name="volume-repeat", daemon=True).start()
+    _d, _i = keyboard_repeat_params()
+    log("音量键按住连发：延迟 %.0fms、间隔 %.0fms（取自系统键盘设置）" % (_d, _i))
 
     # 麦克风键的焦点判定：日志接到同一个文件，失败原因才能查
     if uia_focus is not None:
