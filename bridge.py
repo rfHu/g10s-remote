@@ -73,7 +73,6 @@ MF_GRAYED = 0x0002               # 置灰且不可点（自定义模式未开启
 # 这段时间内没有第二次点击才算单击。双击时间由系统决定（默认 500ms），
 # 350ms 足以区分，又不会让单击感觉拖沓。
 TIMER_SINGLE_CLICK = 1
-TIMER_RC_RBTN = 2               # 吞下右键后等 Raw Input 报文到达的复查计时器
 _PENDING_CLICK = False
 AUTOSTART_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_NAME = "G10S-Remote"
@@ -94,7 +93,9 @@ QS_ALLINPUT = 0x04FF
 MOUSEEVENTF_RIGHTDOWN = 0x0008
 MOUSEEVENTF_RIGHTUP = 0x0010
 RC_RB_MATCH_SECS = 0.08        # 判定窗口：吞下右键后多久内出现设备报文就算遥控器
-RC_RB_RECHECK_MS = 12          # 首次没判出来时，等这么久再复查一次
+RC_RB_SETTLE_SECS = 0.0010     # 钩子回调后这么久（报文晚约 0.4ms），没报文就是真鼠标
+RC_RB_WAIT_STEP = 0.0006       # 主线程微等步长
+RC_RB_WAIT_TRIES = 4           # 最多等 4 步（约 2.4ms）
 
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
@@ -1911,14 +1912,9 @@ def wndproc(hwnd, msg, wparam, lparam):
             toggle_mode()
         return 0
     if msg == WM_APP_RC_RBTN:
-        # 鼠标钩子吞下了一次右键，先看 Raw Input 报文，判不出就 12ms 后复查
+        # 鼠标钩子吞下了一次右键，主线程在这里等报文到齐（约 1-3ms）再判来源
         if wparam == 1:
-            rc_rb_resolve(hwnd, False)
-        return 0
-    if msg == WM_TIMER and wparam == TIMER_RC_RBTN:
-        u32.KillTimer(hwnd, TIMER_RC_RBTN)
-        if RC_RB.pending and not RC_RB.decided:
-            rc_rb_resolve(hwnd, True)
+            rc_rb_resolve(hwnd)
         return 0
     if msg == WM_COMMAND_:               # 菜单项也可走 WM_COMMAND 投递
         handle_menu(wparam & 0xFFFF)
@@ -2596,35 +2592,37 @@ def _drain_raw_input():
             log("排空原始输入出错: %r" % (e,))
 
 
-def rc_rb_resolve(hwnd, final):
+def rc_rb_resolve(hwnd):
     """主线程：判定这次被吞下的右键来自遥控器还是真鼠标。
 
-    final=False 表示还可以再等（先挂计时器再复查一次）。
+    不能用计时器延后复查 —— SetTimer 最细只有系统时钟粒度（15.6ms），
+    真鼠标右键要多等一个滴答，手感就是「点了半天才出菜单」。
+    这里改成在主线程微等几百微秒一步、边等边排空原始输入：
+    远控报文比钩子晚约 0.4ms（实测 +2174.115 钩子 / +2174.545 报文），
+    正常第一次或第二次就能拿到；真鼠标只多花 2–3ms。
     """
     global _RC_RB_FRESH
-    _drain_raw_input()
-    now = time.perf_counter()
-    hit = _RC_RB_FRESH and 0 <= now - _RC_RB_TS <= RC_RB_MATCH_SECS
-    if hit:
-        _RC_RB_FRESH = False
-        _rc_rb_settle(True)
-        try:
-            run_back_short()
-        except Exception as e:
-            log("返回键（飞鼠开）执行失败: %r" % (e,))
-        return True
-    if final:
-        _RC_RB_FRESH = False
-        _rc_rb_settle(False)
-        if CFG.debug:
-            log("右键判定：真鼠标（补发）")
-        return True
-    if hwnd:
-        u32.SetTimer(hwnd, TIMER_RC_RBTN, RC_RB_RECHECK_MS, None)
-    else:
-        _RC_RB_FRESH = False
-        _rc_rb_settle(False)
-    return False
+    for i in range(RC_RB_WAIT_TRIES):
+        _drain_raw_input()
+        now = time.perf_counter()
+        if _RC_RB_FRESH and 0 <= now - _RC_RB_TS <= RC_RB_MATCH_SECS:
+            _RC_RB_FRESH = False
+            _rc_rb_settle(True)
+            try:
+                run_back_short()
+            except Exception as e:
+                log("返回键（飞鼠开）执行失败: %r" % (e,))
+            return True
+        # 钩子回调到现在已经超过「报文必到」的时刻，再等下去只是拖慢真鼠标
+        if now - RC_RB.hook_ts >= RC_RB_SETTLE_SECS:
+            break
+        time.sleep(RC_RB_WAIT_STEP)
+    _RC_RB_FRESH = False
+    _rc_rb_settle(False)
+    if CFG.debug:
+        log("右键判定：真鼠标（补发，耗时 %.1fms）"
+            % ((time.perf_counter() - RC_RB.hook_ts) * 1000.0))
+    return True
 
 
 def mouse_hook_proc(n_code, w_param, l_param):
