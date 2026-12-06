@@ -85,17 +85,20 @@ WH_MOUSE_LL = 14
 RIM_TYPEHID = 2
 RIM_TYPEMOUSE = 0
 RI_MOUSE_LEFT_BUTTON_DOWN = 0x0001
-RI_MOUSE_RIGHT_BUTTON_DOWN = 0x0010
-RI_MOUSE_RIGHT_BUTTON_UP = 0x0020
+RI_MOUSE_LEFT_BUTTON_UP = 0x0002
+RI_MOUSE_RIGHT_BUTTON_DOWN = 0x0004     # ← 不是 0x0010（那是中键），实测报文就是 0x0004
+RI_MOUSE_RIGHT_BUTTON_UP = 0x0008
 WM_RBUTTONDOWN = 0x0204
 WM_RBUTTONUP = 0x0205
 QS_ALLINPUT = 0x04FF
 MOUSEEVENTF_RIGHTDOWN = 0x0008
 MOUSEEVENTF_RIGHTUP = 0x0010
 RC_RB_MATCH_SECS = 0.08        # 判定窗口：吞下右键后多久内出现设备报文就算遥控器
-RC_RB_SETTLE_SECS = 0.0010     # 钩子回调后这么久（报文晚约 0.4ms），没报文就是真鼠标
-RC_RB_WAIT_STEP = 0.0006       # 主线程微等步长
-RC_RB_WAIT_TRIES = 4           # 最多等 4 步（约 2.4ms）
+RC_RB_SETTLE_SECS = 0.0050     # 钩子回调后最多等这么久，没报文就是真鼠标
+                               # 实测遥控器报文比钩子晚 1.0–3.0ms（2026-12-06），
+                               # 5ms 留余量。曾设 1ms → 报文来不及到，短按被误判成
+                               # 真鼠标补发右键，表现为「飞鼠开着时短按返回变右键」。
+RC_RB_WAIT_STEP = 0.0005       # 主线程微等步长
 
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
@@ -2521,6 +2524,7 @@ class _RightButtonGate:
         self.decided = False
         self.is_remote = None
         self.hook_ts = 0.0
+        self.down_sent = False     # 按下已经补发出去（用于保证按下/松开的顺序）
 
 
 RC_RB = _RightButtonGate()
@@ -2529,6 +2533,9 @@ _RC_RB_FRESH = False       # 上面那条报文还没被某次判定消费
 _MOUSE_HOOK_REF = None
 _MOUSE_HOOK = None
 _MOUSE_HOOK_STOP = False
+_MOUSE_HOOK_TID = 0        # 钩子所在线程（补发要在这个线程做，见 _hook_post）
+_HOOK_JOBS = queue.Queue()
+_HOOK_JOBS_LOCK = threading.Lock()
 
 
 def send_mouse_flag(flag):
@@ -2560,6 +2567,53 @@ def run_back_short():
         tap_key(VK_BROWSER_BACK, extra=MAGIC_EXTRA, ext=True)
 
 
+def _hook_post(fn):
+    """把一件小事交给钩子线程执行（补发鼠标事件必须如此）。
+
+    SendInput 的注入事件会再次经过我们的钩子回调；若注入方是别的线程，
+    系统要把回调调度到钩子线程，实测偶尔要等一个时钟周期（16-17ms），
+    用户感知就是「右键点了半天才出菜单」。由钩子线程自己注入则只有 1ms。
+    """
+    if not _MOUSE_HOOK_TID:
+        fn()                                       # 钩子线程没起来，退回原地执行
+        return
+    _HOOK_JOBS.put(fn)
+    u32.PostThreadMessageW(_MOUSE_HOOK_TID, WM_APP_RC_RBTN, 0, 0)
+
+
+def _run_hook_jobs():
+    while True:
+        try:
+            fn = _HOOK_JOBS.get_nowait()
+        except queue.Empty:
+            return
+        try:
+            fn()
+        except Exception as e:
+            log("钩子线程补发事件失败: %r" % (e,))
+
+
+def _rc_rb_send_down():
+    """在钩子线程上补发按下。
+
+    正常情况下松开是**不拦**的，会按原始时序自己过去，所以这里只需要补按下。
+    只有一种例外：按下和松开几乎同时到（<2ms，人按不出来，但注入可以），
+    那时松开已经先过去了，要在补完按下后补一个松开，别让应用以为键一直按着。
+    """
+    try:
+        send_mouse_flag(MOUSEEVENTF_RIGHTDOWN)
+    except OSError as e:
+        log("补发鼠标右键失败：%s" % e)
+        return
+    RC_RB.down_sent = True
+    if RC_RB.up_seen:
+        RC_RB.up_seen = False
+        try:
+            send_mouse_flag(MOUSEEVENTF_RIGHTUP)
+        except OSError as e:
+            log("补发鼠标右键（松开）失败：%s" % e)
+
+
 def _rc_rb_settle(remote):
     """判定落地。remote=True：遥控器，按下与松开都不补发；False：真鼠标，补发按下。"""
     RC_RB.decided = True
@@ -2567,15 +2621,7 @@ def _rc_rb_settle(remote):
     RC_RB.pending = False
     if remote:
         return
-    try:
-        send_mouse_flag(MOUSEEVENTF_RIGHTDOWN)
-    except OSError as e:
-        log("补发鼠标右键失败：%s" % e)
-    if RC_RB.up_seen:
-        try:
-            send_mouse_flag(MOUSEEVENTF_RIGHTUP)
-        except OSError as e:
-            log("补发鼠标右键（松开）失败：%s" % e)
+    _hook_post(_rc_rb_send_down)
 
 
 def _drain_raw_input():
@@ -2602,12 +2648,22 @@ def rc_rb_resolve(hwnd):
     正常第一次或第二次就能拿到；真鼠标只多花 2–3ms。
     """
     global _RC_RB_FRESH
-    for i in range(RC_RB_WAIT_TRIES):
+    wake = time.perf_counter() - RC_RB.hook_ts      # 钩子回调到主线程收到消息的延迟
+    drain_n = 0
+    drain_s = 0.0
+    settle_s = 0.0
+    while True:
+        t0 = time.perf_counter()
         _drain_raw_input()
+        drain_s += time.perf_counter() - t0
+        drain_n += 1
         now = time.perf_counter()
         if _RC_RB_FRESH and 0 <= now - _RC_RB_TS <= RC_RB_MATCH_SECS:
             _RC_RB_FRESH = False
             _rc_rb_settle(True)
+            if CFG.debug:
+                log("右键判定：遥控器（报文迟 %.1f ms）"
+                    % ((_RC_RB_TS - RC_RB.hook_ts) * 1000.0))
             try:
                 run_back_short()
             except Exception as e:
@@ -2618,10 +2674,13 @@ def rc_rb_resolve(hwnd):
             break
         time.sleep(RC_RB_WAIT_STEP)
     _RC_RB_FRESH = False
+    t0 = time.perf_counter()
     _rc_rb_settle(False)
+    settle_s = time.perf_counter() - t0
     if CFG.debug:
-        log("右键判定：真鼠标（补发，耗时 %.1fms）"
-            % ((time.perf_counter() - RC_RB.hook_ts) * 1000.0))
+        log("右键判定：真鼠标（唤醒 %.1f / 排空 %d 次共 %.1f / 补发 %.1f / 总计 %.1f ms）"
+            % (wake * 1000.0, drain_n, drain_s * 1000.0, settle_s * 1000.0,
+               (time.perf_counter() - RC_RB.hook_ts) * 1000.0))
     return True
 
 
@@ -2642,21 +2701,28 @@ def mouse_hook_proc(n_code, w_param, l_param):
             RC_RB.decided = False
             RC_RB.is_remote = None
             RC_RB.up_seen = False
+            RC_RB.down_sent = False
             RC_RB.swallow_up = True
             RC_RB.hook_ts = time.perf_counter()
             if HWND:
                 u32.PostMessageW(HWND, WM_APP_RC_RBTN, 1, 0)
             return 1
-        # 松开
+        # 松开要分情况，不能一律放行：
+        # - 遥控器：必须吞掉。右键菜单（WM_CONTEXTMENU）是系统收到 WM_RBUTTONUP
+        #   之后由 DefWindowProc 生成的，跟按下有没有被吞无关。松开一放行，菜单
+        #   照样弹出来，「短按返回 = Esc」就等于白做。
+        # - 真鼠标：按下已经补发出去了，松开原样放行，菜单按原始时序弹出，零延迟。
+        # - 还没判定完（极快的点击）：先吞下记账，判定后连松开一起补。
         if RC_RB.swallow_up:
             RC_RB.swallow_up = False
-            RC_RB.up_seen = True
-            if RC_RB.decided and RC_RB.is_remote is False:
-                try:
-                    send_mouse_flag(MOUSEEVENTF_RIGHTUP)
-                except OSError:
-                    pass
-            return 1
+            if not RC_RB.decided:
+                RC_RB.up_seen = True
+                return 1
+            if RC_RB.is_remote:
+                return 1
+            if not RC_RB.down_sent:
+                RC_RB.up_seen = True      # 松开抢在按下补发之前，补按下时补一个松开
+                return 1
         return u32.CallNextHookEx(None, n_code, w_param, l_param)
     except Exception:
         return u32.CallNextHookEx(None, n_code, w_param, l_param)
@@ -2668,8 +2734,12 @@ def _mouse_hook_thread():
     单独起线程的另一个原因是主线程会做 UIA 置入（实测 20–60ms），
     钩子跟它挤一起会让鼠标明显卡顿，还有超时被系统摘除的风险。
     """
-    global _MOUSE_HOOK, _MOUSE_HOOK_REF
+    global _MOUSE_HOOK, _MOUSE_HOOK_REF, _MOUSE_HOOK_TID
     try:
+        _MOUSE_HOOK_TID = k32.GetCurrentThreadId()
+        u32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT,
+                                           wintypes.WPARAM, wintypes.LPARAM]
+        u32.PostThreadMessageW.restype = wintypes.BOOL
         _MOUSE_HOOK_REF = HOOKPROC(mouse_hook_proc)
         # MsgWaitForMultipleObjects 由 user32 导出（kernel32 里没有这个符号）
         u32.MsgWaitForMultipleObjects.argtypes = [wintypes.DWORD, ctypes.c_void_p,
@@ -2689,6 +2759,9 @@ def _mouse_hook_thread():
                 while u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
                     if msg.message == 0x0012:      # WM_QUIT
                         return
+                    if msg.message == WM_APP_RC_RBTN:
+                        _run_hook_jobs()           # 补发鼠标事件在本线程做
+                        continue
                     u32.TranslateMessage(ctypes.byref(msg))
                     u32.DispatchMessageW(ctypes.byref(msg))
             else:
@@ -2753,6 +2826,13 @@ def main():
     _logf = open(LOG_PATH, "a", encoding="utf-8")
     log("=" * 50)
     log("G10S-Remote v%s" % read_version())
+    # 请求 1ms 系统时钟精度。默认精度是 15.6ms，补发右键时偶发会多等一个滴答
+    # （实测落地从 2-4ms 变成 17ms），用户能感觉到。代价是系统定时器变细，
+    # 功耗略升；对常驻的输入桥接程序是值得的。
+    try:
+        k32.timeBeginPeriod(1)
+    except Exception as e:
+        log("timeBeginPeriod 失败（右键补发可能偶发偏慢）: %r" % (e,))
     heal_autostart()
     log("启动：设备 %s:%s  OK键=%s  语音键=%s（%s）%s%s"
         % (CFG.vid.upper(), CFG.pid.upper(), CFG.ok_mode,
