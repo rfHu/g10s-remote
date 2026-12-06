@@ -155,10 +155,15 @@ def vk_name(vk, scan):
 # ============================ 输出 ============================
 LOGF = None
 T0 = time.time()
+T0P = time.perf_counter()   # perf_counter 与 time.time 是两个时钟，不能混用
+PRECISE = False          # --hook 模式下改为相对启动的毫秒，便于和钩子事件对齐
 
 
 def out(msg):
-    line = "[%s] %s" % (time.strftime("%H:%M:%S") + (".%03d" % int((time.time() % 1) * 1000)), msg)
+    if PRECISE:
+        line = "[+%9.3f] %s" % ((time.perf_counter() - T0P) * 1000.0, msg)
+    else:
+        line = "[%s] %s" % (time.strftime("%H:%M:%S") + (".%03d" % int((time.time() % 1) * 1000)), msg)
     try:
         print(line, flush=True)
     except Exception:
@@ -546,6 +551,31 @@ def bind():
 
 _WNDPROC_REF = None      # 必须留引用，否则回调被回收后收到消息会崩
 
+# ---- 鼠标钩子（--hook）：用来量「Raw Input 报文」与「钩子事件」谁先到 ----
+# 只有这个顺序确定了，才谈得上在钩子里认出「这次右键是遥控器发的」。
+WH_MOUSE_LL = 14
+MOUSE_MSG = {0x0201: "左键按下", 0x0202: "左键松开",
+             0x0204: "右键按下", 0x0205: "右键松开"}
+HOOKPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_int, wt.WPARAM, wt.LPARAM)
+_HOOK_REF = None
+
+
+def mouse_hook_proc(n_code, w_param, l_param):
+    if n_code == 0 and w_param in MOUSE_MSG:
+        out("[HOOK] %s" % MOUSE_MSG[w_param])
+    return user32.CallNextHookEx(None, n_code, w_param, l_param)
+
+
+def install_mouse_hook():
+    global _HOOK_REF
+    _HOOK_REF = HOOKPROC(mouse_hook_proc)
+    user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC,
+                                         ctypes.c_void_p, wt.DWORD]
+    user32.SetWindowsHookExW.restype = ctypes.c_void_p
+    h = user32.SetWindowsHookExW(WH_MOUSE_LL, _HOOK_REF,
+                                 kernel32.GetModuleHandleW(None), 0)
+    return bool(h)
+
 
 def create_window():
     global HWND_G, _WNDPROC_REF
@@ -580,7 +610,7 @@ def register(pairs):
 
 
 def main():
-    global LOGF, ONLY
+    global LOGF, ONLY, PRECISE
     for i, a in enumerate(sys.argv):
         if a == "--only" and i + 1 < len(sys.argv):
             v, p = sys.argv[i + 1].split(":")
@@ -602,6 +632,14 @@ def main():
     if not create_window():
         out("创建窗口失败，无法接收原始输入。")
         return
+
+    if "--hook" in sys.argv:
+        PRECISE = True
+        if install_mouse_hook():
+            out("已安装 WH_MOUSE_LL；[HOOK] 行是钩子收到的事件，其余行是 Raw Input 报文。")
+            out("同一个按键会先出现一行、再出现另一行，看谁的时间戳更小来判断先后。")
+        else:
+            out("安装鼠标钩子失败 err=%d" % ctypes.get_last_error())
 
     pairs = [(0x01, 0x06), (0x01, 0x02), (0x0C, 0x01), (0x01, 0x80)]
     if ONLY:

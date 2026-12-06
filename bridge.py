@@ -56,6 +56,7 @@ MAGIC_EXTRA = 0x47475331      # "GGS1"：给我们自己 SendInput 出来的事�
 WM_INPUT = 0x00FF
 WM_APP_KEYMAP = 0x8001        # 钩子把「命中的按键」转发给消息循环处理
 WM_TRAYICON = 0x8002          # 托盘图标的回调消息
+WM_APP_RC_RBTN = 0x8003       # 鼠标钩子把「吞下的右键」转给主线程判定来源
 WM_TIMER = 0x0113             # 定时器（用于区分托盘单击与双击）
 WM_COMMAND_ = 0x0111
 MENU_OPEN_LOG = 1001
@@ -72,6 +73,7 @@ MF_GRAYED = 0x0002               # 置灰且不可点（自定义模式未开启
 # 这段时间内没有第二次点击才算单击。双击时间由系统决定（默认 500ms），
 # 350ms 足以区分，又不会让单击感觉拖沓。
 TIMER_SINGLE_CLICK = 1
+TIMER_RC_RBTN = 2               # 吞下右键后等 Raw Input 报文到达的复查计时器
 _PENDING_CLICK = False
 AUTOSTART_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_NAME = "G10S-Remote"
@@ -80,9 +82,19 @@ NIF_MESSAGE, NIF_ICON, NIF_TIP = 0x01, 0x02, 0x04
 RID_INPUT = 0x10000003
 RIDI_DEVICENAME = 0x20000007
 WH_KEYBOARD_LL = 13
+WH_MOUSE_LL = 14
 RIM_TYPEHID = 2
 RIM_TYPEMOUSE = 0
 RI_MOUSE_LEFT_BUTTON_DOWN = 0x0001
+RI_MOUSE_RIGHT_BUTTON_DOWN = 0x0010
+RI_MOUSE_RIGHT_BUTTON_UP = 0x0020
+WM_RBUTTONDOWN = 0x0204
+WM_RBUTTONUP = 0x0205
+QS_ALLINPUT = 0x04FF
+MOUSEEVENTF_RIGHTDOWN = 0x0008
+MOUSEEVENTF_RIGHTUP = 0x0010
+RC_RB_MATCH_SECS = 0.08        # 判定窗口：吞下右键后多久内出现设备报文就算遥控器
+RC_RB_RECHECK_MS = 12          # 首次没判出来时，等这么久再复查一次
 
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
@@ -1619,7 +1631,7 @@ def handle_volume_key(usage):
 
 
 def on_raw_input(lparam):
-    global _last_vol_log
+    global _last_vol_log, _RC_RB_TS, _RC_RB_FRESH
     size = wintypes.UINT(SIZEOF_RAWINPUTHEADER)
     u32.GetRawInputData(lparam, RID_INPUT, None, ctypes.byref(size), SIZEOF_RAWINPUTHEADER)
     if not size.value:
@@ -1644,6 +1656,11 @@ def on_raw_input(lparam):
         if len(raw) < off + 8:
             return
         flags = int.from_bytes(raw[off + 4:off + 6], "little")
+        # 飞鼠开着时返回键短按改发鼠标页右键 —— 这条通道只有 Raw Input 看得到。
+        # 记下时刻给主线程判定用：钩子比这条报文早约 0.4ms，只能事后对照。
+        if flags & RI_MOUSE_RIGHT_BUTTON_DOWN:
+            _RC_RB_TS = time.perf_counter()
+            _RC_RB_FRESH = True
         if KEY_MODE == "custom" and (flags & RI_MOUSE_LEFT_BUTTON_DOWN):
             stop_volume_repeat("OK 键")
             if VOICE.held:
@@ -1892,6 +1909,16 @@ def wndproc(hwnd, msg, wparam, lparam):
         if _PENDING_CLICK:
             _PENDING_CLICK = False
             toggle_mode()
+        return 0
+    if msg == WM_APP_RC_RBTN:
+        # 鼠标钩子吞下了一次右键，先看 Raw Input 报文，判不出就 12ms 后复查
+        if wparam == 1:
+            rc_rb_resolve(hwnd, False)
+        return 0
+    if msg == WM_TIMER and wparam == TIMER_RC_RBTN:
+        u32.KillTimer(hwnd, TIMER_RC_RBTN)
+        if RC_RB.pending and not RC_RB.decided:
+            rc_rb_resolve(hwnd, True)
         return 0
     if msg == WM_COMMAND_:               # 菜单项也可走 WM_COMMAND 投递
         handle_menu(wparam & 0xFFFF)
@@ -2466,6 +2493,225 @@ def register_raw_input(hwnd, pages=None, nolegacy_pages=()):
     return consumer_ok
 
 
+# ---------------- 飞鼠开着时的返回键短按：右键 → 0xA6 ----------------
+# 实测（2026-12-06）：飞鼠关时返回键短按发消费者页 0x0224（→ VK 0xA6），
+# 飞鼠开时整条换成「鼠标页右键」（消费者页连松开报文都不发），长按则两种状态
+# 都仍是 0x0223（→ VK 0xAC）。用户要求短/长语义不随飞鼠开关变化，所以这里把
+# 那条鼠标右键接住，按 0xA6 走现有映射表。
+#
+# 两个硬约束：
+#   1) 这条右键与真鼠标右键在报文层面完全一样，只能靠 Raw Input 的 hDevice 区分；
+#   2) 低级鼠标钩子比 Raw Input 早约 0.4ms（实测 2174.115 vs 2174.545），
+#      钩子执行时当次报文还没到 —— 所以只能先吞下，交给主线程判定。
+# 判定流程：吞下 → 主线程排空 WM_INPUT 后复查 → 没判出来就 12ms 后再看一次 →
+# 仍没有设备报文，说明是真鼠标，原样补发按下（松开同理）。
+
+
+class MSLLHOOKSTRUCT(ctypes.Structure):
+    _fields_ = [("pt", wintypes.POINT),
+                ("mouseData", wintypes.DWORD),
+                ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _RightButtonGate:
+    """一次右键按下从「吞下」到「判定」的状态。跨线程读写，都是简单标量。"""
+
+    def __init__(self):
+        self.pending = False       # 吞了按下，还没判定完
+        self.swallow_up = False    # 这一轮的松开也要吞
+        self.up_seen = False       # 松开已经来了（可能比按下还早判定完）
+        self.decided = False
+        self.is_remote = None
+        self.hook_ts = 0.0
+
+
+RC_RB = _RightButtonGate()
+_RC_RB_TS = 0.0            # 最近一次收到目标设备「右键按下」报文的时刻
+_RC_RB_FRESH = False       # 上面那条报文还没被某次判定消费
+_MOUSE_HOOK_REF = None
+_MOUSE_HOOK = None
+_MOUSE_HOOK_STOP = False
+
+
+def send_mouse_flag(flag):
+    """单独发一次鼠标按下/松开。带 MAGIC_EXTRA，钩子看到标记直接放行。"""
+    i = INPUT()
+    i.type = 0                              # INPUT_MOUSE
+    i.u.mi.dx = 0
+    i.u.mi.dy = 0
+    i.u.mi.mouseData = 0
+    i.u.mi.dwFlags = flag
+    i.u.mi.time = 0
+    i.u.mi.dwExtraInfo = MAGIC_EXTRA
+    if sendinput(1, ctypes.byref(i), ctypes.sizeof(INPUT)) != 1:
+        raise OSError(ctypes.get_last_error(), "SendInput 鼠标事件失败 flag=0x%X" % flag)
+
+
+def run_back_short():
+    """把「飞鼠开着时按了返回键」当成收到 VK 0xA6 来处理。
+
+    表里有就执行（对话=Esc、自定义=用户配置），没有就注入原生后退（观看模式）。
+    preempt_stages 也照走一遍：语音中按返回只收尾，不执行动作。
+    """
+    if preempt_stages(VK_BROWSER_BACK):
+        return
+    act = KEY_ACTIONS_BY_MODE.get(KEY_MODE, {}).get(VK_BROWSER_BACK)
+    if act is not None:
+        run_action(act)
+    else:
+        tap_key(VK_BROWSER_BACK, extra=MAGIC_EXTRA, ext=True)
+
+
+def _rc_rb_settle(remote):
+    """判定落地。remote=True：遥控器，按下与松开都不补发；False：真鼠标，补发按下。"""
+    RC_RB.decided = True
+    RC_RB.is_remote = remote
+    RC_RB.pending = False
+    if remote:
+        return
+    try:
+        send_mouse_flag(MOUSEEVENTF_RIGHTDOWN)
+    except OSError as e:
+        log("补发鼠标右键失败：%s" % e)
+    if RC_RB.up_seen:
+        try:
+            send_mouse_flag(MOUSEEVENTF_RIGHTUP)
+        except OSError as e:
+            log("补发鼠标右键（松开）失败：%s" % e)
+
+
+def _drain_raw_input():
+    """把队列里已经排好的 WM_INPUT 处理掉，让 Raw Input 时间戳先到位。
+
+    主线程常规的消息循环会处理它们，但这里要把顺序提前：
+    判定要用「刚才 0.4ms 内有没有设备右键报文」，晚一步就判不出来了。
+    """
+    msg = wintypes.MSG()
+    while u32.PeekMessageW(ctypes.byref(msg), None, WM_INPUT, WM_INPUT, 1):
+        try:
+            on_raw_input(msg.lParam)
+        except Exception as e:
+            log("排空原始输入出错: %r" % (e,))
+
+
+def rc_rb_resolve(hwnd, final):
+    """主线程：判定这次被吞下的右键来自遥控器还是真鼠标。
+
+    final=False 表示还可以再等（先挂计时器再复查一次）。
+    """
+    global _RC_RB_FRESH
+    _drain_raw_input()
+    now = time.perf_counter()
+    hit = _RC_RB_FRESH and 0 <= now - _RC_RB_TS <= RC_RB_MATCH_SECS
+    if hit:
+        _RC_RB_FRESH = False
+        _rc_rb_settle(True)
+        try:
+            run_back_short()
+        except Exception as e:
+            log("返回键（飞鼠开）执行失败: %r" % (e,))
+        return True
+    if final:
+        _RC_RB_FRESH = False
+        _rc_rb_settle(False)
+        if CFG.debug:
+            log("右键判定：真鼠标（补发）")
+        return True
+    if hwnd:
+        u32.SetTimer(hwnd, TIMER_RC_RBTN, RC_RB_RECHECK_MS, None)
+    else:
+        _RC_RB_FRESH = False
+        _rc_rb_settle(False)
+    return False
+
+
+def mouse_hook_proc(n_code, w_param, l_param):
+    """钩子线程上的回调：只做状态记录和转发，绝不写日志、不碰 IO。"""
+    try:
+        if n_code != 0 or w_param not in (WM_RBUTTONDOWN, WM_RBUTTONUP):
+            return u32.CallNextHookEx(None, n_code, w_param, l_param)
+        ms = ctypes.cast(l_param, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
+        if ms.dwExtraInfo == MAGIC_EXTRA:
+            # 我们自己补发的事件，放行，否则会被吞成死循环
+            return u32.CallNextHookEx(None, n_code, w_param, l_param)
+        if w_param == WM_RBUTTONDOWN:
+            if RC_RB.pending:
+                # 上一次还没判定完（主线程正忙），这次直接放行，别叠状态
+                return u32.CallNextHookEx(None, n_code, w_param, l_param)
+            RC_RB.pending = True
+            RC_RB.decided = False
+            RC_RB.is_remote = None
+            RC_RB.up_seen = False
+            RC_RB.swallow_up = True
+            RC_RB.hook_ts = time.perf_counter()
+            if HWND:
+                u32.PostMessageW(HWND, WM_APP_RC_RBTN, 1, 0)
+            return 1
+        # 松开
+        if RC_RB.swallow_up:
+            RC_RB.swallow_up = False
+            RC_RB.up_seen = True
+            if RC_RB.decided and RC_RB.is_remote is False:
+                try:
+                    send_mouse_flag(MOUSEEVENTF_RIGHTUP)
+                except OSError:
+                    pass
+            return 1
+        return u32.CallNextHookEx(None, n_code, w_param, l_param)
+    except Exception:
+        return u32.CallNextHookEx(None, n_code, w_param, l_param)
+
+
+def _mouse_hook_thread():
+    """钩子必须由安装它的线程卸载，且该线程要有消息循环。
+
+    单独起线程的另一个原因是主线程会做 UIA 置入（实测 20–60ms），
+    钩子跟它挤一起会让鼠标明显卡顿，还有超时被系统摘除的风险。
+    """
+    global _MOUSE_HOOK, _MOUSE_HOOK_REF
+    try:
+        _MOUSE_HOOK_REF = HOOKPROC(mouse_hook_proc)
+        # MsgWaitForMultipleObjects 由 user32 导出（kernel32 里没有这个符号）
+        u32.MsgWaitForMultipleObjects.argtypes = [wintypes.DWORD, ctypes.c_void_p,
+                                                  wintypes.BOOL, wintypes.DWORD,
+                                                  wintypes.DWORD]
+        u32.MsgWaitForMultipleObjects.restype = wintypes.DWORD
+        _MOUSE_HOOK = u32.SetWindowsHookExW(WH_MOUSE_LL, _MOUSE_HOOK_REF, None, 0)
+        if not _MOUSE_HOOK:
+            log("鼠标钩子安装失败 err=%d（飞鼠开时返回键仍是鼠标右键）"
+                % ctypes.get_last_error())
+            return
+        msg = wintypes.MSG()
+        while not _MOUSE_HOOK_STOP:
+            # 有事件立即唤醒；30 秒没动静就重装一次，防被系统静默摘除
+            r = u32.MsgWaitForMultipleObjects(0, None, False, 30000, QS_ALLINPUT)
+            if r == 0:
+                while u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+                    if msg.message == 0x0012:      # WM_QUIT
+                        return
+                    u32.TranslateMessage(ctypes.byref(msg))
+                    u32.DispatchMessageW(ctypes.byref(msg))
+            else:
+                u32.UnhookWindowsHookEx(_MOUSE_HOOK)
+                _MOUSE_HOOK = u32.SetWindowsHookExW(WH_MOUSE_LL, _MOUSE_HOOK_REF, None, 0)
+    except Exception as e:
+        log("鼠标钩子线程异常: %r" % (e,))
+
+
+def start_mouse_hook():
+    """启动鼠标钩子线程并等它把钩子装上。"""
+    global _MOUSE_HOOK_STOP
+    _MOUSE_HOOK_STOP = False
+    threading.Thread(target=_mouse_hook_thread, name="mouse-hook", daemon=True).start()
+    for _ in range(20):
+        if _MOUSE_HOOK:
+            return True
+        time.sleep(0.01)
+    return bool(_MOUSE_HOOK)
+
+
 def install_hook():
     global _hook_ref
     _hook_ref = HOOKPROC(low_level_proc)
@@ -2476,7 +2722,7 @@ def install_hook():
 
 
 def main():
-    global CFG, HWND, TRAY_HWND, FLAG_QUIT, _logf, CONSUMER_OWNED
+    global CFG, HWND, TRAY_HWND, FLAG_QUIT, _logf, CONSUMER_OWNED, _MOUSE_HOOK_STOP
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--vid", default="1915")
@@ -2621,6 +2867,13 @@ def main():
             log("已拦截 0x%02X（吃掉原生键，动作由消费者页报文触发）" % src)
         log("当前模式：%s" % mode_text())
 
+    # 飞鼠开着时，返回键短按在设备侧被换成了鼠标页右键；这个钩子把它接回来，
+    # 按 0xA6 走上面的映射表，让短/长语义不随飞鼠开关变化。
+    if start_mouse_hook():
+        log("飞鼠开着时的返回键短按：鼠标右键已接管（按 0xA6 处理）")
+    else:
+        log("警告：鼠标钩子不可用，飞鼠开着时短按返回仍是鼠标右键")
+
     # 说明页的本机服务：随程序启动就起。程序退出后页面会挂「已退出」遮罩，
     # 只有服务重新可连时它才会自己刷新恢复；服务懒启动的话，重启程序后
     # 那一页会一直挂着（12-06 实测）。端口固定，绑不上会自动换随机端口。
@@ -2664,6 +2917,7 @@ def main():
         CONTROL.stop()
     if hook:
         u32.UnhookWindowsHookEx(hook)
+    _MOUSE_HOOK_STOP = True      # 钩子线程退出后钩子随进程释放
     for h in (TRAY_HWND, HWND):
         if h:
             u32.DestroyWindow(h)
