@@ -365,7 +365,7 @@ TPL = """<!DOCTYPE html>
   .stage[data-mode="watch"] { --accent:#2563C7; }
   /* 两个自定义页的 data-mode 是 custom1/custom2，用前缀匹配 */
   .stage[data-mode^="custom"] { --accent:#7C3AED; }
-  .stage.custom-stage .remote-frame { height:1600px; }
+  /* 自定义页的图片高度由脚本按两列卡片的上下边界算，这里不给初始高度 */
   .side { position:relative; min-width:0; }
   .remote-frame {
     position:relative; height:720px; aspect-ratio:379/1164; margin:0 auto;
@@ -795,8 +795,6 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
       return parseFloat(a.dataset.pos || 0) - parseFloat(b.dataset.pos || 0);
     });
     var prevBottom = -Infinity, gap = parseFloat(side.dataset.gap || 9);
-    var custom = !!cards.length && side.parentNode &&
-                 side.parentNode.dataset.mode === 'custom';
     for (var i = 0; i < cards.length; i++) {
       var c = cards[i];
       var y = parseFloat(c.dataset.pos) / 100 * side.clientHeight;
@@ -815,43 +813,81 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
         cards[j].style.top = (parseFloat(cards[j].style.top) - shift) + 'px';
       }
     }
-    // 自定义页：整列上移，让最上面一张卡的顶边与遥控器图片顶边齐平。
-    if (custom && cards.length) {
-      var head = parseFloat(cards[0].style.top) - cards[0].offsetHeight / 2;
-      if (head > 0) {
-        for (var k = 0; k < cards.length; k++) {
-          cards[k].style.top = (parseFloat(cards[k].style.top) - head) + 'px';
-        }
-      }
-    }
   }
 
-  // 自定义页：右列的卡片比左列少，按锚点排完会短一截。
-  // 把短的那一段平均摊到每一道缝里 —— 卡片间距均匀，两列底边齐平；
-  // 图片高度随后按这条底边收（fitCustomRemote），所以图片高度仍是左列的高度，
-  // 与没有这一步时完全一样。左列本来就是最深的一列，不会被改动。
-  function alignBottoms(stage) {
-    var info = [].slice.call(stage.querySelectorAll('.side')).map(function (side) {
-      var cards = [].slice.call(side.querySelectorAll('.card'))
-        .sort(function (a, b) {
-          return parseFloat(a.style.top || 0) - parseFloat(b.style.top || 0);
-        });
-      if (!cards.length) return null;
-      var last = cards[cards.length - 1];
-      return {cards: cards,
-              bottom: parseFloat(last.style.top) + last.offsetHeight / 2};
-    }).filter(Boolean);
-    if (!info.length) return;
-    var deepest = Math.max.apply(null, info.map(function (it) { return it.bottom; }));
-    info.forEach(function (it) {
-      var spare = deepest - it.bottom;
-      if (spare < 0.5 || it.cards.length < 2) return;
-      var add = spare / (it.cards.length - 1);
-      for (var m = 1; m < it.cards.length; m++) {
-        var c = it.cards[m];
-        c.style.top = (parseFloat(c.style.top) + add * m) + 'px';
-      }
+  // 自定义页独有的排版：图片高度 = 卡片列的纵向跨度，顶边、底边都齐平。
+  //
+  // 不能像对话/观看页那样按「按键在图片上的百分比」定点 —— 卡片位置一旦跟着
+  // 图片高度走，就会互相抬轿子：图片要装下 95% 的按键间距，就只能越长越高，
+  // 最后撑成一大条（实测比两侧卡片宽一倍）。
+  // 改成反过来：先算两列卡片「摞起来」的自然高度（卡高之和 + 最小间距），
+  // 取高的那列为图片高度，再把每列多出来的空白按按键间距分到各道缝里。
+  //
+  // 还有个环：图片一变窄，两侧卡片就变宽、内容少折行、卡片变矮，图片又能再小一点。
+  // 所以要迭代几次让高度稳定，否则按旧宽度量出来的高度会让卡片溢出图片。
+  function customColumns(stage) {
+    return [].slice.call(stage.querySelectorAll('.side')).map(function (side) {
+      var cards = [].slice.call(side.querySelectorAll('.card')).sort(function (a, b) {
+        return parseFloat(a.dataset.pos || 0) - parseFloat(b.dataset.pos || 0);
+      });
+      var sum = 0;
+      cards.forEach(function (c) { sum += c.offsetHeight; });
+      var gap = parseFloat(side.dataset.gap || 9);
+      return {cards: cards, gap: gap,
+              need: sum + Math.max(0, cards.length - 1) * gap};
     });
+  }
+  function placeColumn(col, h) {
+    var cards = col.cards, n = cards.length;
+    if (!n) return;
+    var sum = 0;
+    cards.forEach(function (c) { sum += c.offsetHeight; });
+    var free = Math.max(0, h - sum - (n - 1) * col.gap);
+    // 空白按相邻卡片的按键间距分摊，保留一点遥控器上的疏密感
+    var weights = [], total = 0;
+    for (var i = 1; i < n; i++) {
+      var d = parseFloat(cards[i].dataset.pos || 0) -
+              parseFloat(cards[i - 1].dataset.pos || 0);
+      d = d > 0 ? d : 1;
+      weights.push(d);
+      total += d;
+    }
+    var y = 0;
+    for (var k = 0; k < n; k++) {
+      var ch = cards[k].offsetHeight;
+      cards[k].style.top = (y + ch / 2) + 'px';   // .card 有 translateY(-50%)，top 是中心
+      y += ch + col.gap;
+      if (k < weights.length && total > 0) y += free * weights[k] / total;
+    }
+  }
+  function layoutCustom(stage) {
+    var frame = stage.querySelector('.remote-frame');
+    var cols = customColumns(stage);
+    var need = 0;
+    cols.forEach(function (col) { need = Math.max(need, col.need); });
+    if (!need) return;                        // 没有卡片时保持默认高度
+    var h = 0;
+    for (var it = 0; it < 6; it++) {
+      var next = Math.round(Math.max(need, 720));   // 不低于其他模式页的图片高度
+      if (next === h) break;                  // 按当前宽度算出的高度已经稳定
+      h = next;
+      frame.style.height = h + 'px';
+      cols = customColumns(stage);            // 宽度变了，卡片高度可能跟着变
+      need = 0;
+      cols.forEach(function (col) { need = Math.max(need, col.need); });
+    }
+    h = Math.round(Math.max(need || h, 720));
+    // 窗口窄的时候卡片被压得很高，图片跟着长就会吃掉半屏宽：给它封顶，
+    // 高出来的部分交给 stage 自己撑开，卡片不至于压到下面的内容上。
+    var capH = Math.round(stage.clientWidth * 0.46 * 1164 / 379);
+    if (capH > 720 && h > capH) h = capH;
+    frame.style.height = h + 'px';
+    cols.forEach(function (col) { placeColumn(col, h); });
+    var top = frame.getBoundingClientRect().top, bottom = 0;
+    stage.querySelectorAll('.side .card').forEach(function (c) {
+      bottom = Math.max(bottom, c.getBoundingClientRect().bottom - top);
+    });
+    stage.style.minHeight = Math.max(h, Math.round(bottom)) + 'px';
   }
 
   // 按 DOM 实际像素坐标画连线：viewBox = 真实尺寸，线宽不再被拉伸变形。
@@ -899,25 +935,18 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
     });
   }
 
-  function fitCustomRemote(stage) {
-    var frame = stage.querySelector('.remote-frame');
-    var top = stage.getBoundingClientRect().top;
-    var bottom = 0;
-    stage.querySelectorAll('.side .card').forEach(function (c) {
-      bottom = Math.max(bottom, c.getBoundingClientRect().bottom - top);
-    });
-    if (bottom > 0) frame.style.height = Math.round(bottom) + 'px';
-  }
+  // 自定义页：遥控器图的高度必须与左右两列卡片的上下边界齐平。
+  // 卡片的纵向位置是按图片高度的百分比（按键在遥控器上的位置）算的，图片高度一变
+  // 卡片位置也跟着变，二者互相牵制 —— 所以从「刚够摞下所有卡片」的高度起步迭代，
+  // 收敛后高度 = 最高一张卡的顶边到最低一张卡的底边。
+  // 不要先撑到 1600px 再往回收：那样卡片会被摊满整块高画布，图片跟着长成一大条。
   function refresh() {
     document.querySelectorAll('section.on .stage').forEach(function (stage) {
       // 两个自定义页的 data-mode 是 custom1/custom2，不能用 === 'custom' 判断
-      var isCustom = /^custom[0-9]$/.test(stage.dataset.mode || '');
-      // 先还原到足够高再排卡片，之后按最低卡片收图；锚点/连线在 draw() 时按新尺寸重算。
-      if (isCustom) stage.querySelector('.remote-frame').style.height = '1600px';
-      stage.querySelectorAll('.side').forEach(layout);
-      if (isCustom) {
-        alignBottoms(stage);   // 右列摊匀，底边与左列齐平
-        fitCustomRemote(stage);
+      if (/^custom[0-9]$/.test(stage.dataset.mode || '')) {
+        layoutCustom(stage);        // 图片高度由卡片列决定，上下边界一次对齐
+      } else {
+        stage.querySelectorAll('.side').forEach(layout);
       }
       draw(stage);
     });
