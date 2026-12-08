@@ -23,6 +23,7 @@ Raw Input 只注册 Consumer Control（0x0C/0x01），不碰键盘页和鼠标�
 
 import argparse
 import ctypes
+import json
 import os
 import queue
 import re
@@ -563,6 +564,50 @@ def allowed_modes():
     return tuple(modes)
 
 
+# 上次所处的模式单独存一个文件：config.json 是说明页整体覆盖保存的，
+# 混进去容易在保存配置时被冲掉；模式属于运行时状态，分开更稳。
+STATE_PATH = os.path.join(custom_mode.CONFIG_DIR, "state.json")
+_STATE_LOCK = threading.Lock()
+
+
+def save_last_mode():
+    """记住当前模式，下次启动接着用。写失败只影响恢复，不影响按键。"""
+    with _STATE_LOCK:
+        try:
+            os.makedirs(custom_mode.CONFIG_DIR, exist_ok=True)
+            tmp = STATE_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"last_mode": KEY_MODE}, f)
+            os.replace(tmp, STATE_PATH)
+        except OSError as e:
+            log("记住当前模式失败：%r" % (e,))
+
+
+def restore_last_mode():
+    """启动时回到上次停留的模式。
+
+    上次停在某个自定义页、而这一页现在已经关掉（开关关了或配置被重置），
+    就退回对话模式 —— 未启用的页本来也不该被切进去。
+    """
+    global KEY_MODE
+    try:
+        with open(STATE_PATH, encoding="utf-8") as f:
+            mode = json.load(f).get("last_mode")
+    except (OSError, ValueError, AttributeError):
+        return
+    if mode not in MODE_ORDER or mode == KEY_MODE:
+        return
+    if mode not in allowed_modes():
+        i = custom_page_of(mode)
+        if i is not None:
+            log("上次停在「%s」，但这一页的快捷切换已关闭，本次回到对话模式"
+                % custom_mode.page_name(CUSTOM_CFG, i))
+        save_last_mode()     # 把记录也拨回来，别每次启动都念一遍
+        return
+    KEY_MODE = mode
+    log("已恢复上次的模式：%s" % mode_text())
+
+
 def tray_text():
     return "%s ｜ %s ｜ 自启动%s" % (
         TRAY_TIP, mode_text(), "开" if autostart_enabled() else "关")
@@ -600,6 +645,7 @@ def set_mode(mode):
     KEY_MODE = mode
     log("已切换到：%s" % mode_text())
     refresh_tray()
+    save_last_mode()      # 下次启动接着停在这个模式
     return True
 
 
@@ -3035,6 +3081,11 @@ def main():
             % (custom_mode.page_name(CUSTOM_CFG, _i),
                "开" if custom_mode.page_enabled(CUSTOM_CFG, _i) else "关",
                len(custom_mode.page_entry(CUSTOM_CFG, _i).get("bindings", {}))))
+
+    # 接着上次的模式启动：躺床上重启程序后不用再摸一轮静音键找回来。
+    # 必须在 install_custom_actions 之后（要读页名与开关），托盘建起来之前
+    # （图标与悬停文案都按 KEY_MODE 选）。
+    restore_last_mode()
 
     # ---- 键位表：按模式区分，不在表里的键一律放行原生 ----
     edit = KEY_ACTIONS_BY_MODE["edit"]
