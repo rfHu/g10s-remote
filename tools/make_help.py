@@ -482,12 +482,18 @@ TPL = """<!DOCTYPE html>
     font:inherit; font-size:12.5px; color:var(--ink); background:#fff;
   }
   .note:focus, .combo:focus { outline:none; border-color:#7C3AED; }
-  .custom-status { max-width:860px; margin:12px auto 0; min-height:20px;
-                   color:#7C3AED; font-size:12.5px; }
+  /* 状态文字放在页名与图标之间（.page-bar 中间的空位），不用把视线挪到卡片下方。
+     它是中间那个可伸缩的格子：名字、图标宽度固定，文字占剩下的宽度并自然折行，
+     不会被截断；没消息时只占 min-height，不挤动上下排版。 */
+  .custom-status { flex:1 1 220px; min-width:0; margin:0; min-height:20px;
+                   color:#7C3AED; font-size:12.5px; line-height:1.45; }
   .status-link { color:#5B21B6; font-weight:600; text-decoration:underline;
                  cursor:pointer; }
   .status-link:hover { color:#4C1D95; }
   .status-sep { margin:0 6px; opacity:.45; }
+  /* 自定义页的说明段落紧跟在遥控器图后面：状态条搬去页头后这里会贴得太近，
+     单独补一点间距（.foot 全局 14px 对其它模式页仍合适）。 */
+  .custom-stage + .foot { margin-top:20px; }
   .custom-empty { max-width:860px; margin:12px auto 0; color:var(--faint); font-size:12.5px; }
 
   /* ---- 自定义页的页名与图标 ---- */
@@ -1863,6 +1869,7 @@ CUSTOM_SECTION_TPL = """  <section id="p%(sec)d">
         <button type="button" class="page-name" id="pageName%(n)d" title="点击改名（最多 8 个字）"><span class="name-text">自定义 %(n)d</span><span class="pencil">✎</span></button>
         <span class="page-name-err" id="pageNameErr%(n)d"></span>
       </div>
+      <div class="custom-status" id="status%(n)d"></div>
       <div class="page-icons">
         <img id="pageIcon%(n)d" src="{{ICON_CUSTOM%(n)d}}" alt="页面图标">
         <button type="button" id="pageIconUp%(n)d">换图标</button>
@@ -1880,7 +1887,6 @@ CUSTOM_SECTION_TPL = """  <section id="p%(sec)d">
       <div class="side right" id="custom%(n)dRight" data-gap="20"></div>
       <svg class="wires" aria-hidden="true"></svg>
     </div>
-    <div class="custom-status" id="status%(n)d"></div>
     <p class="foot">灰色卡片显示出厂默认行为；不可改的按钮也一并列出，标题已注明。未设置的按键在本页保持原生行为。键盘上的键（方向、DEL、灯泡、PgUp/PgDn）按住就会持续执行右侧动作、松手即停；麦克风、OK、播放、返回这几个键遥控器每次只发一条信号，按住不会连发。音量 + / − 是个例外：遥控器同样只发一条，但改建后由程序按 Windows 键盘的重复节奏（延迟与重复速度取自系统设置）替你连发，松手就停。动作类型选「语音输入」时，按一次开始录音、再按一次结束，期间按遥控器上任何其他键都会收尾。音量 + / − 改建后，系统仍会先改音量，程序按住期间把它守住、松手后再校验一次，所以音量条可能闪一下，但最终会回到按下前的值。</p>
   </section>
 """
