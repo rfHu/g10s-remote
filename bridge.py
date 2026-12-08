@@ -65,7 +65,8 @@ MENU_AUTOSTART = 1003
 MENU_HELP = 1007
 MENU_MODE_EDIT = 1005
 MENU_MODE_WATCH = 1006
-MENU_MODE_CUSTOM = 1008
+MENU_MODE_CUSTOM1 = 1008
+MENU_MODE_CUSTOM2 = 1009
 MF_STRING, MF_CHECKED, MF_SEPARATOR, MF_POPUP = 0x0000, 0x0008, 0x0800, 0x0010
 MF_GRAYED = 0x0002               # 置灰且不可点（自定义模式未开启时用）
 
@@ -138,12 +139,14 @@ MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP = 0x0008, 0x0010
 MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP = 0x0020, 0x0040
 WHEEL_DELTA = 120
 WHEEL_MIN_INTERVAL = 0.15     # 滚轮最小间隔：按住时系统约 30 次/秒地催，不节流会缩到底
-MODE_ORDER = ("edit", "watch", "custom")
-MODE_LABEL = {"edit": "对话模式", "watch": "观看模式", "custom": "自定义模式"}
-KEY_MODE = "edit"             # edit=对话；watch=观看；custom=按用户配置自行改键
+MODE_ORDER = ("edit", "watch", "custom1", "custom2")
+# 自定义页的显示名不在这里：它存在配置里，改名要立刻全处生效
+MODE_LABEL = {"edit": "对话模式", "watch": "观看模式"}
+KEY_MODE = "edit"             # edit=对话；watch=观看；custom1/custom2=两个自定义页
 CUSTOM_CFG = custom_mode.default_config()   # 启动时由 load_config() 覆盖
-CUSTOM_CONSUMER_ACTIONS = {}                # consumer usage -> action（OK / 麦克风）
-CUSTOM_MOUSE_ACTIONS = {}                   # 鼠标左键 -> action（飞鼠开时的 OK）
+# 两张自定义页的动作表，键是模式 id，互不相干
+CUSTOM_CONSUMER_ACTIONS = {pid: {} for pid in custom_mode.PAGE_IDS}  # usage -> action
+CUSTOM_MOUSE_ACTIONS = {pid: {} for pid in custom_mode.PAGE_IDS}     # 左键 -> action
 CONTROL = None                              # 说明页的本机控制服务
 VK_RETURN = 0x0D
 VK_ESCAPE = 0x1B
@@ -446,26 +449,41 @@ def install_custom_actions(cfg):
     """把配置装进运行中的映射表。整体 clear+update，不改正在被别的线程引用的表对象。"""
     global CUSTOM_CFG
     CUSTOM_CFG = custom_mode.normalize_config(cfg)
-    vk_table, consumer_table, mouse_table = custom_mode.build_tables(CUSTOM_CFG)
-    custom = KEY_ACTIONS_BY_MODE.setdefault("custom", {})
-    custom.clear()
-    custom.update(vk_table)
-    CUSTOM_CONSUMER_ACTIONS.clear()
-    CUSTOM_CONSUMER_ACTIONS.update(consumer_table)
-    CUSTOM_MOUSE_ACTIONS.clear()
-    CUSTOM_MOUSE_ACTIONS.update(mouse_table)
+    for i, pid in enumerate(custom_mode.PAGE_IDS):
+        vk_table, consumer_table, mouse_table = custom_mode.build_tables(CUSTOM_CFG, i)
+        table = KEY_ACTIONS_BY_MODE.setdefault(pid, {})
+        table.clear()
+        table.update(vk_table)
+        CUSTOM_CONSUMER_ACTIONS.setdefault(pid, {}).clear()
+        CUSTOM_CONSUMER_ACTIONS[pid].update(consumer_table)
+        CUSTOM_MOUSE_ACTIONS.setdefault(pid, {}).clear()
+        CUSTOM_MOUSE_ACTIONS[pid].update(mouse_table)
+
+
+def custom_page_of(mode=None):
+    """该模式对应的自定义页序号；不是自定义页返回 None。"""
+    return custom_mode.page_index(KEY_MODE if mode is None else mode)
+
+
+def page_actions(table):
+    """取当前页的那张表；非自定义模式下返回空表。"""
+    return table.get(KEY_MODE, {}) if KEY_MODE in custom_mode.PAGE_MODES else {}
 
 
 def apply_custom_config(cfg):
-    """说明页保存配置后的回调：热更新映射，并处理「关掉开关时人还在自定义模式」。"""
+    """说明页保存配置后的回调：热更新映射、刷新托盘，并处理「关掉开关时人还在该页」。"""
     install_custom_actions(cfg)
-    if not CUSTOM_CFG.get("custom_enabled") and KEY_MODE == "custom":
+    i = custom_page_of()
+    if i is not None and not custom_mode.page_enabled(CUSTOM_CFG, i):
         set_mode("edit")
     else:
+        # 改名字/换图标都靠这一步：菜单每次弹出重建，但悬停文案是缓存住的
         refresh_tray()
-    log("自定义模式：快捷切换%s，已配置 %d 个按键"
-        % ("开" if CUSTOM_CFG.get("custom_enabled") else "关",
-           len(CUSTOM_CFG.get("bindings", {}))))
+    for j in range(custom_mode.PAGE_COUNT):
+        log("%s：快捷切换%s，已配置 %d 个按键"
+            % (custom_mode.page_name(CUSTOM_CFG, j),
+               "开" if custom_mode.page_enabled(CUSTOM_CFG, j) else "关",
+               len(custom_mode.page_entry(CUSTOM_CFG, j).get("bindings", {}))))
 
 
 def run_action(act, quiet=False, fast=False):
@@ -530,12 +548,19 @@ def run_action(act, quiet=False, fast=False):
 
 
 def mode_text():
+    i = custom_page_of()
+    if i is not None:
+        return custom_mode.page_name(CUSTOM_CFG, i)
     return MODE_LABEL.get(KEY_MODE, "未知模式")
 
 
 def allowed_modes():
     """快捷切换（静音键 / 托盘左键）能到达的模式。"""
-    return MODE_ORDER if CUSTOM_CFG.get("custom_enabled") else ("edit", "watch")
+    modes = ["edit", "watch"]
+    for i, pid in enumerate(custom_mode.PAGE_IDS):
+        if custom_mode.page_enabled(CUSTOM_CFG, i):
+            modes.append(pid)
+    return tuple(modes)
 
 
 def tray_text():
@@ -707,7 +732,7 @@ def tap_key(vk, extra=0, ext=False):
 # 不在当前模式表里的键一律放行 —— 于是「观看模式下播放键恢复原生」这类需求
 # 不再需要单独的放行判断，往表里少写一行即可。
 # 这张表由 main() 填充。
-KEY_ACTIONS_BY_MODE = {"edit": {}, "watch": {}, "custom": {}}
+KEY_ACTIONS_BY_MODE = {"edit": {}, "watch": {}, "custom1": {}, "custom2": {}}
 
 # 只吃掉原生行为、动作另走一条路的源键。
 # 静音键归此类：它的切换动作改由消费者页报文（0x00E2）触发。
@@ -1604,7 +1629,7 @@ def handle_volume_key(usage):
     """
     global _last_vol_log
     sign = "+" if usage == USAGE_VOL_UP else "-"
-    act = CUSTOM_CONSUMER_ACTIONS.get(usage) if KEY_MODE == "custom" else None
+    act = page_actions(CUSTOM_CONSUMER_ACTIONS).get(usage)
     cut_voice = False
     if VOICE.held:
         VOICE.release("被音量键打断")
@@ -1665,12 +1690,12 @@ def on_raw_input(lparam):
         if flags & RI_MOUSE_RIGHT_BUTTON_DOWN:
             _RC_RB_TS = time.perf_counter()
             _RC_RB_FRESH = True
-        if KEY_MODE == "custom" and (flags & RI_MOUSE_LEFT_BUTTON_DOWN):
+        if KEY_MODE in custom_mode.PAGE_MODES and (flags & RI_MOUSE_LEFT_BUTTON_DOWN):
             stop_volume_repeat("OK 键")
             if VOICE.held:
                 VOICE.release("被 OK 键打断")
                 return
-            act = CUSTOM_MOUSE_ACTIONS.get(1)
+            act = page_actions(CUSTOM_MOUSE_ACTIONS).get(1)
             if act is not None:
                 run_action(act)
         return
@@ -1701,9 +1726,9 @@ def on_raw_input(lparam):
         return
     # 按了别的键：音量键的按住连发到此为止（连发只在「正按着它」时有效）
     stop_volume_repeat("其他按键")
-    # 自定义模式：OK/麦克风优先走用户配置；没配就保持原生（系统本来就丢弃）。
-    if KEY_MODE == "custom":
-        act = CUSTOM_CONSUMER_ACTIONS.get(usage)
+    # 自定义页：OK/麦克风优先走用户配置；没配就保持原生（系统本来就丢弃）。
+    if KEY_MODE in custom_mode.PAGE_MODES:
+        act = page_actions(CUSTOM_CONSUMER_ACTIONS).get(usage)
         if act is not None:
             run_action(act)
             return
@@ -2030,19 +2055,135 @@ def make_tray_window():
     return hwnd
 
 
-_TRAY_ICONS = {}      # 文件名 -> HICON，避免每次切模式都从磁盘读图标
+_TRAY_ICONS = {}      # 缓存键 -> HICON，避免每次切模式都从磁盘读图标
+_TRAY_CUSTOM_BUILTIN = ("app-custom-1.ico", "app-custom-2.ico")
 
 
-def tray_icon_handle(icon_name=None):
-    """按当前模式选图标：对话=绿、观看=蓝、自定义=紫。
+# ---------------- 用户上传的托盘图标（png/jpg -> HICON）----------------
+# 系统自带 GDI+ 就能解码 png/jpg 并转成 HICON，不必为这个功能引入 Pillow
+# （exe 会大十几 MB）。GDI+ 是系统组件，PyInstaller 不需要打包它。
+_gdiplus = None          # None=没试过；False=不可用；否则是 CDLL
+_gdiplus_token = None
 
-    找不到文件就退回系统默认图标，不影响功能。
+
+class _GdiplusStartupInput(ctypes.Structure):
+    _fields_ = [("GdiplusVersion", wintypes.UINT),
+                ("DebugEventCallback", ctypes.c_void_p),
+                ("SuppressBackgroundThread", wintypes.BOOL),
+                ("SuppressExternalCodecs", wintypes.BOOL)]
+
+
+def _gdiplus_start():
+    """初始化 GDI+；任何一步失败都返回 False，绝不让异常冒到托盘刷新路径上。"""
+    global _gdiplus, _gdiplus_token
+    if _gdiplus is not None:
+        return _gdiplus
+    try:
+        lib = ctypes.WinDLL("gdiplus")
+        lib.GdipCreateBitmapFromFile.argtypes = (ctypes.c_wchar_p,
+                                                 ctypes.POINTER(ctypes.c_void_p))
+        lib.GdipGetImageWidth.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.UINT))
+        lib.GdipGetImageHeight.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.UINT))
+        lib.GdipCreateBitmapFromScan0.argtypes = (
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+        lib.GdipGetImageGraphicsContext.argtypes = (ctypes.c_void_p,
+                                                    ctypes.POINTER(ctypes.c_void_p))
+        lib.GdipSetCompositingMode.argtypes = (ctypes.c_void_p, ctypes.c_int)
+        lib.GdipSetInterpolationMode.argtypes = (ctypes.c_void_p, ctypes.c_int)
+        lib.GdipSetPixelOffsetMode.argtypes = (ctypes.c_void_p, ctypes.c_int)
+        lib.GdipDrawImageRectRectI.argtypes = (
+            ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,   # 目标矩形
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,   # 源矩形
+            ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
+        lib.GdipCreateHICONFromBitmap.argtypes = (ctypes.c_void_p,
+                                                  ctypes.POINTER(ctypes.c_void_p))
+        lib.GdipDeleteGraphics.argtypes = (ctypes.c_void_p,)
+        # GDI+ 里没有 GdipDeleteBitmap：Bitmap 也是 Image，统一用 GdipDisposeImage 释放
+        lib.GdipDisposeImage.argtypes = (ctypes.c_void_p,)
+        token = ctypes.c_void_p()
+        inp = _GdiplusStartupInput(1, None, False, False)
+        if lib.GdiplusStartup(ctypes.byref(token), ctypes.byref(inp), None) != 0:
+            raise OSError("GdiplusStartup 返回非 0")
+    except (OSError, AttributeError) as e:
+        log("GDI+ 初始化失败（%r），上传的图标只能用 .ico" % (e,))
+        _gdiplus = False
+        return False
+    _gdiplus, _gdiplus_token = lib, token
+    return lib
+
+
+def image_to_hicon(path, size=32):
+    """png/jpg -> HICON：按原图中心正方形裁切，缩放到 size×size，保留透明。
+
+    失败一律返回 None，调用方回退到内置图标 —— 换图标失败不该让程序看起来坏掉。
     """
-    if icon_name is None:
-        icon_name = {"edit": "app-dialog.ico", "watch": "app-watch.ico",
-                     "custom": "app-custom.ico"}.get(KEY_MODE, "app-dialog.ico")
-    if icon_name in _TRAY_ICONS:
-        return _TRAY_ICONS[icon_name]
+    lib = _gdiplus_start()
+    if not lib:
+        return None
+    src = ctypes.c_void_p()
+    if lib.GdipCreateBitmapFromFile(ctypes.c_wchar_p(path), ctypes.byref(src)) != 0:
+        return None
+    try:
+        w, h = wintypes.UINT(), wintypes.UINT()
+        if (lib.GdipGetImageWidth(src, ctypes.byref(w)) != 0
+                or lib.GdipGetImageHeight(src, ctypes.byref(h)) != 0
+                or not w.value or not h.value):
+            return None
+        side = min(w.value, h.value)
+        sx = (w.value - side) // 2
+        sy = (h.value - side) // 2
+        dst = ctypes.c_void_p()
+        # PixelFormat32bppPARGB：带 alpha，托盘图标才不会出现黑底
+        if lib.GdipCreateBitmapFromScan0(size, size, 0, 0x000E200B, None,
+                                         ctypes.byref(dst)) != 0:
+            return None
+        try:
+            gfx = ctypes.c_void_p()
+            if lib.GdipGetImageGraphicsContext(dst, ctypes.byref(gfx)) != 0:
+                return None
+            try:
+                lib.GdipSetCompositingMode(gfx, 1)      # SourceCopy：先清成透明
+                lib.GdipSetInterpolationMode(gfx, 7)    # HighQualityBicubic
+                lib.GdipSetPixelOffsetMode(gfx, 2)      # HighQuality
+                lib.GdipDrawImageRectRectI(gfx, src, 0, 0, size, size,
+                                           sx, sy, side, side, 2,
+                                           None, None, None)   # UnitPixel
+            finally:
+                lib.GdipDeleteGraphics(gfx)
+            hicon = ctypes.c_void_p()
+            if lib.GdipCreateHICONFromBitmap(dst, ctypes.byref(hicon)) != 0:
+                return None
+            return hicon.value
+        finally:
+            lib.GdipDisposeImage(dst)
+    finally:
+        lib.GdipDisposeImage(src)
+
+
+def page_icon_file(i):
+    """该页上传的图标文件绝对路径；没上传或文件不在返回空串。"""
+    name = custom_mode.page_entry(CUSTOM_CFG, i).get("icon") or ""
+    if not name:
+        return ""
+    path = custom_mode.icon_path(name)
+    return path if os.path.exists(path) else ""
+
+
+def _icon_cache_key(path):
+    """带修改时间：换图标立刻生效，不用重启程序，也不会每次重读。"""
+    try:
+        st = os.stat(path)
+        return (path, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (path, 0, 0)
+
+
+def _load_builtin_icon(name):
+    key = ("builtin", name)
+    if key in _TRAY_ICONS:
+        return _TRAY_ICONS[key]
     h = None
     bases = []
     meipass = getattr(sys, "_MEIPASS", None)
@@ -2050,15 +2191,47 @@ def tray_icon_handle(icon_name=None):
         bases.append(meipass)
     bases.append(BASE_DIR)
     for base in bases:
-        path = os.path.join(base, icon_name)
+        path = os.path.join(base, name)
         if os.path.exists(path):
             h = u32.LoadImageW(None, path, IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
             if h:
                 break
     if not h:
         h = u32.LoadIconW(None, ctypes.c_void_p(32512))   # IDI_APPLICATION
-    _TRAY_ICONS[icon_name] = h
+    _TRAY_ICONS[key] = h
     return h
+
+
+def _load_icon_file(path):
+    key = _icon_cache_key(path)
+    if key in _TRAY_ICONS:
+        return _TRAY_ICONS[key]
+    h = None
+    if path.lower().endswith(".ico"):
+        h = u32.LoadImageW(None, path, IMAGE_ICON, 32, 32, LR_LOADFROMFILE)
+    if not h:
+        h = image_to_hicon(path)
+    if not h:
+        return _load_builtin_icon("app-dialog.ico")
+    _TRAY_ICONS[key] = h
+    return h
+
+
+def tray_icon_handle(icon_name=None):
+    """按当前模式选图标：对话=绿、观看=蓝、自定义页=紫底带 1/2。
+
+    自定义页上传过图标就用上传的，加载不出来退回内置 —— 不影响功能。
+    """
+    if icon_name is not None:
+        return _load_builtin_icon(icon_name)
+    i = custom_page_of()
+    if i is not None:
+        uploaded = page_icon_file(i)
+        if uploaded:
+            return _load_icon_file(uploaded)
+        return _load_builtin_icon(_TRAY_CUSTOM_BUILTIN[i])
+    return _load_builtin_icon({"edit": "app-dialog.ico",
+                               "watch": "app-watch.ico"}.get(KEY_MODE, "app-dialog.ico"))
 
 
 def add_tray(hwnd):
@@ -2169,9 +2342,11 @@ def open_log():
 
 
 def set_mode_from_help(mode):
-    """说明页里的切模式按钮走这里：自定义模式必须先打开允许切换。"""
-    if mode == "custom" and not CUSTOM_CFG.get("custom_enabled"):
-        log("说明页请求切到自定义模式被拒绝：开关未开启")
+    """说明页里的切模式按钮走这里：自定义页必须先打开允许切换。"""
+    i = custom_mode.page_index(mode)
+    if i is not None and not custom_mode.page_enabled(CUSTOM_CFG, i):
+        log("说明页请求切到%s被拒绝：开关未开启"
+            % custom_mode.page_name(CUSTOM_CFG, i))
         return False
     return set_mode(mode)
 
@@ -2404,12 +2579,16 @@ def show_tray_menu(hwnd):
         if sub:
             edit_flags = MF_STRING | (MF_CHECKED if KEY_MODE == "edit" else 0)
             watch_flags = MF_STRING | (MF_CHECKED if KEY_MODE == "watch" else 0)
-            custom_flags = MF_STRING | (MF_CHECKED if KEY_MODE == "custom" else 0)
-            if not CUSTOM_CFG.get("custom_enabled"):
-                custom_flags |= MF_GRAYED   # 没开启自定义模式时不可点
             u32.AppendMenuW(sub, edit_flags, MENU_MODE_EDIT, "对话模式")
             u32.AppendMenuW(sub, watch_flags, MENU_MODE_WATCH, "观看模式")
-            u32.AppendMenuW(sub, custom_flags, MENU_MODE_CUSTOM, "自定义模式")
+            # 每次弹菜单都现读页名：改名后不需要重启，下一次右键就是新名字
+            for i, (pid, menu_id) in enumerate(zip(custom_mode.PAGE_IDS,
+                                                   (MENU_MODE_CUSTOM1, MENU_MODE_CUSTOM2))):
+                flags = MF_STRING | (MF_CHECKED if KEY_MODE == pid else 0)
+                if not custom_mode.page_enabled(CUSTOM_CFG, i):
+                    flags |= MF_GRAYED   # 没开启允许切换的页不可点
+                u32.AppendMenuW(sub, flags, menu_id,
+                                custom_mode.page_name(CUSTOM_CFG, i))
             # CreatePopupMenu 的 restype 是 c_void_p，ctypes 返回的是普通整数
             # （不是 c_void_p 实例），所以这里直接传，不能写 sub.value
             u32.AppendMenuW(menu, MF_POPUP, sub, "模式")
@@ -2445,8 +2624,10 @@ def handle_menu(cmd):
         set_mode("edit")
     elif cmd == MENU_MODE_WATCH:
         set_mode("watch")
-    elif cmd == MENU_MODE_CUSTOM:
-        set_mode("custom")
+    elif cmd == MENU_MODE_CUSTOM1:
+        set_mode("custom1")
+    elif cmd == MENU_MODE_CUSTOM2:
+        set_mode("custom2")
     elif cmd == MENU_AUTOSTART:
         want = not autostart_enabled()
         if set_autostart(want):
@@ -2840,11 +3021,20 @@ def main():
            "  [dry-run]" if CFG.dry_run else "",
            "  [own]" if CFG.own else ""))
 
-    # 自定义模式配置存在 %APPDATA%，升级 exe 后仍然保留。
-    install_custom_actions(custom_mode.load_config())
-    log("自定义模式：快捷切换%s，已配置 %d 个按键"
-        % ("开" if CUSTOM_CFG.get("custom_enabled") else "关",
-           len(CUSTOM_CFG.get("bindings", {}))))
+    # 自定义页的配置存在 %APPDATA%，升级 exe 后仍然保留。
+    raw_cfg = custom_mode.load_raw()
+    install_custom_actions(raw_cfg)
+    if raw_cfg and raw_cfg.get("schema") != 2:
+        # 一次性迁移落盘：v0.0.7 的扁平配置进页面 1，页面 2 空白且关闭
+        custom_mode.save_config(CUSTOM_CFG)
+        log("配置已升级到两页：原键位与开关进入「%s」（%d 个按键），第二个自定义页空白"
+            % (custom_mode.page_name(CUSTOM_CFG, 0),
+               len(custom_mode.page_entry(CUSTOM_CFG, 0).get("bindings", {}))))
+    for _i in range(custom_mode.PAGE_COUNT):
+        log("%s：快捷切换%s，已配置 %d 个按键"
+            % (custom_mode.page_name(CUSTOM_CFG, _i),
+               "开" if custom_mode.page_enabled(CUSTOM_CFG, _i) else "关",
+               len(custom_mode.page_entry(CUSTOM_CFG, _i).get("bindings", {}))))
 
     # ---- 键位表：按模式区分，不在表里的键一律放行原生 ----
     edit = KEY_ACTIONS_BY_MODE["edit"]

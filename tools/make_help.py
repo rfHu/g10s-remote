@@ -27,7 +27,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REMOTE = os.path.join(ROOT, "assets", "remote-crop.jpg")
 ICON_DIALOG = os.path.join(ROOT, "app-preview-dialog.png")
 ICON_WATCH = os.path.join(ROOT, "app-preview-watch.png")
-ICON_CUSTOM = os.path.join(ROOT, "app-preview-custom.png")
+ICON_CUSTOM1 = os.path.join(ROOT, "app-preview-custom1.png")
+ICON_CUSTOM2 = os.path.join(ROOT, "app-preview-custom2.png")
 WHALE = os.path.join(ROOT, "assets", "whale-chan.png")
 QR_WECHAT = os.path.join(ROOT, "assets", "qr-wechat-crop.jpg")
 QR_ALIPAY = os.path.join(ROOT, "assets", "qr-alipay-crop.jpg")
@@ -289,7 +290,7 @@ TPL = """<!DOCTYPE html>
             border:1px solid #dcdfe4; border-radius:6px; padding:2px 8px;
             margin-left:10px; vertical-align:middle; letter-spacing:0; }
   .sub { margin:0 0 16px; color:var(--muted); font-size:12.5px; }
-  nav { display:flex; gap:6px; justify-content:center; }
+  nav { display:flex; gap:6px; justify-content:center; flex-wrap:wrap; }
   nav button {
     border:1px solid transparent; border-bottom:0; background:none;
     padding:9px 17px; border-radius:9px 9px 0 0; font:inherit; font-weight:550;
@@ -310,13 +311,13 @@ TPL = """<!DOCTYPE html>
                         color:#9aa1a9; cursor:not-allowed; }
 
   /* ---- 模式切换页 ---- */
-  .modes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px;
-           margin:22px auto 0; max-width:860px; }
+  .modes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px;
+           margin:22px auto 0; max-width:980px; }
   section#p1 > .lead { text-align:center; }
   .mode {
     display:flex; flex-direction:column; align-items:center; text-align:center;
-    background:#fff; border:1px solid var(--line); border-radius:14px; padding:24px 18px;
-    box-shadow:0 1px 3px rgba(27,31,36,.04); min-height:216px;
+    background:#fff; border:1px solid var(--line); border-radius:14px; padding:22px 14px;
+    box-shadow:0 1px 3px rgba(27,31,36,.04); min-height:200px;
   }
   .mode img { width:76px; height:76px; border-radius:18px; flex:none;
               box-shadow:0 2px 10px rgba(27,31,36,.14); }
@@ -362,7 +363,8 @@ TPL = """<!DOCTYPE html>
     gap:30px; align-items:stretch; margin-top:24px;
   }
   .stage[data-mode="watch"] { --accent:#2563C7; }
-  .stage[data-mode="custom"] { --accent:#7C3AED; }
+  /* 两个自定义页的 data-mode 是 custom1/custom2，用前缀匹配 */
+  .stage[data-mode^="custom"] { --accent:#7C3AED; }
   .stage.custom-stage .remote-frame { height:1600px; }
   .side { position:relative; min-width:0; }
   .remote-frame {
@@ -483,6 +485,43 @@ TPL = """<!DOCTYPE html>
   .custom-status { max-width:860px; margin:12px auto 0; min-height:20px;
                    color:#7C3AED; font-size:12.5px; }
   .custom-empty { max-width:860px; margin:12px auto 0; color:var(--faint); font-size:12.5px; }
+
+  /* ---- 自定义页的页名与图标 ---- */
+  .page-bar {
+    max-width:860px; margin:10px auto 0; display:flex; align-items:center;
+    justify-content:space-between; gap:14px; flex-wrap:wrap;
+  }
+  .page-name {
+    display:inline-flex; align-items:center; gap:7px; padding:4px 9px; border-radius:8px;
+    border:1px solid transparent; background:transparent; color:var(--ink);
+    font:inherit; font-size:16px; font-weight:650; cursor:pointer; max-width:100%;
+  }
+  .page-name:hover { border-color:var(--line); background:#fff; }
+  .page-name .pencil { color:var(--faint); font-size:12px; font-weight:400; }
+  .page-name:hover .pencil { color:#7C3AED; }
+  .page-name .name-input {
+    width:150px; border:1px solid #7C3AED; border-radius:6px; padding:2px 7px;
+    font:inherit; font-size:16px; font-weight:650; outline:none; color:var(--ink);
+  }
+  .page-name-err { color:#B42318; font-size:12px; margin-left:6px; }
+  .page-icons { display:flex; align-items:center; gap:8px; }
+  .page-icons img {
+    width:30px; height:30px; border-radius:8px;
+    box-shadow:0 1px 4px rgba(27,31,36,.16);
+  }
+  .page-icons img.is-default { box-shadow:none; opacity:.9; }
+  .page-icons button {
+    border:1px solid var(--line); background:#fff; color:var(--muted);
+    border-radius:8px; padding:5px 11px; font:inherit; font-size:12px; cursor:pointer;
+  }
+  .page-icons button:hover { border-color:#7C3AED; color:#7C3AED; }
+  .page-icons button.link { border-color:transparent; background:transparent; color:var(--faint); }
+  .page-icons button.link:hover { color:#7C3AED; background:#f6f2ff; }
+  .page-icons .tip { color:var(--faint); font-size:11.5px; }
+
+  @media (max-width:1080px){
+    .modes { grid-template-columns:repeat(2,minmax(0,1fr)); max-width:640px; }
+  }
 
   /* ---- 联系我 ---- */
   .contact { max-width:760px; margin:0 auto; }
@@ -605,20 +644,21 @@ TPL = """<!DOCTYPE html>
 <body>
 <header class="topbar"><div class="topbar-inner">
   <h1>G10S 遥控器按键说明 <span class="ver">{{VERSION}}</span></h1>
-  <p class="sub">同一批按键在三种模式下做不同的事 · 把鼠标移到卡片上可高亮对应按键</p>
+  <p class="sub">同一批按键在不同模式下做不同的事 · 把鼠标移到卡片上可高亮对应按键</p>
   <nav>
     <button class="on" data-t="p1">模式切换</button>
     <button data-t="p2">对话模式</button>
     <button data-t="p3">观看模式</button>
-    <button data-t="p4">自定义按键</button>
-    <button data-t="p5">联系我</button>
-    <button data-t="p6">版本日志</button>
+    <button data-t="p4" id="navPage1">自定义 1</button>
+    <button data-t="p5" id="navPage2">自定义 2</button>
+    <button data-t="p6">联系我</button>
+    <button data-t="p7">版本日志</button>
   </nav>
 </div></header>
 
 <main>
   <section id="p1" class="on">
-    <p class="lead">遥控器有<b>三种模式</b>，同一批按键在不同模式下做不同的事。看托盘图标就知道当前在哪种模式。</p>
+    <p class="lead">遥控器有<b>两种固定模式</b>（对话 / 观看）和<b>两个自定义页</b>，同一批按键在不同模式下做不同的事。看托盘图标就知道当前在哪种模式。</p>
     <div class="modes">
       <div class="mode">
         <img src="{{ICON_DIALOG}}" alt="对话模式图标">
@@ -629,8 +669,12 @@ TPL = """<!DOCTYPE html>
         <div><h3>观看模式</h3><p>用来浏览网页、看视频</p></div>
       </div>
       <div class="mode">
-        <img src="{{ICON_CUSTOM}}" alt="自定义模式图标">
-        <div><h3>自定义模式</h3><p>按键做什么，由你自己指定</p></div>
+        <img src="{{ICON_CUSTOM1}}" alt="自定义页 1 图标" id="modeIcon1">
+        <div><h3 id="modeName1">自定义 1</h3><p>按键做什么由你指定，名字和图标都能换</p></div>
+      </div>
+      <div class="mode">
+        <img src="{{ICON_CUSTOM2}}" alt="自定义页 2 图标" id="modeIcon2">
+        <div><h3 id="modeName2">自定义 2</h3><p>另一套键位，和页面 1 互不相干</p></div>
       </div>
     </div>
     <div class="switch-how">
@@ -640,7 +684,7 @@ TPL = """<!DOCTYPE html>
         <li>或者<b>左键单击</b>任务栏右下角的小图标</li>
         <li>也可以右键图标 → 模式 → 选择</li>
       </ol>
-      <div class="hint">切换模式不会改变音量。静音键的静音动作会被程序立刻撤销，但你可能会看到音量浮窗闪一下 —— 这是遥控器硬件层面的行为，软件无法完全避免。自定义模式的「可切换」开关只管静音键和托盘左键：关掉后这两种快捷方式会跳过它，右键菜单仍可直接进入。</div>
+      <div class="hint">切换模式不会改变音量。静音键的静音动作会被程序立刻撤销，但你可能会看到音量浮窗闪一下 —— 这是遥控器硬件层面的行为，软件无法完全避免。自定义页的「允许切换」开关只管静音键和托盘左键：关掉后这两种快捷方式会跳过那一页，右键菜单里也会置灰。</div>
     </div>
     <div class="info-card">
       <h3>关于语音输入</h3>
@@ -684,28 +728,9 @@ TPL = """<!DOCTYPE html>
     <p class="foot">观看模式只接管上/下（滚轮）、灯泡、PgUp/PgDn、返回键和静音键，其余全部交还系统。</p>
   </section>
 
-  <section id="p4">
-    <p class="lead">给遥控器按键设置动作：点卡片左边的按钮后按键盘组合，或在中间下拉选鼠标按键 / 滚轮；两者可同时保留，右边 × 清空。修改会<b>自动保存</b>。该功能<b>默认关闭</b>，要由你主动打开开关才会参与快捷切换。</p>
-    <div class="custom-tools">
-      <button type="button" class="mode-jump" data-mode="custom">切换至自定义模式</button>
-      <label class="switch"><input type="checkbox" id="customEnabled"><span class="slider"></span></label>
-      <span class="switch-label">允许静音键 / 托盘左键切到自定义模式</span>
-      <button id="resetCustom" type="button">清空全部</button>
-    </div>
-    <div class="stage custom-stage" data-mode="custom">
-      <div class="side left" id="customLeft" data-gap="20"></div>
-      <div class="remote-frame">
-        <img src="{{REMOTE}}" alt="遥控器">
-        {{ANCHORS}}
-      </div>
-      <div class="side right" id="customRight" data-gap="20"></div>
-      <svg class="wires" aria-hidden="true"></svg>
-    </div>
-    <div class="custom-status" id="customStatus"></div>
-    <p class="foot">灰色卡片显示出厂默认行为；不可改的按钮也一并列出，标题已注明。未设置的按键在自定义模式下保持原生行为。键盘上的键（方向、DEL、灯泡、PgUp/PgDn）按住就会持续执行右侧动作、松手即停；麦克风、OK、播放、返回这几个键遥控器每次只发一条信号，按住不会连发。音量 + / − 是个例外：遥控器同样只发一条，但改建后由程序按 Windows 键盘的重复节奏（延迟与重复速度取自系统设置）替你连发，松手就停。动作类型选「语音输入」时，按一次开始录音、再按一次结束，期间按遥控器上任何其他键都会收尾。音量 + / − 改建后，系统仍会先改音量，程序按住期间把它守住、松手后再校验一次，所以音量条可能闪一下，但最终会回到按下前的值。</p>
-  </section>
+  {{CUSTOM_SECTIONS}}
 
-  <section id="p5">
+  <section id="p6">
     <div class="contact">
       <p class="lead intro">遇到问题、有建议，或者单纯想说句话，都欢迎联系我。</p>
       <div class="contact-list">
@@ -739,7 +764,7 @@ TPL = """<!DOCTYPE html>
     </div>
   </section>
 
-  <section id="p6">
+  <section id="p7">
     <div class="changelog">
       <p class="lead">按版本倒序记录每次更新，完整历史见仓库的 CHANGELOG.md。</p>
       {{CHANGELOG}}
@@ -755,6 +780,8 @@ window.G10S_SOURCES = {{CUSTOM_SOURCES}};
 window.G10S_CUSTOM_LAYOUT = {{CUSTOM_LAYOUT}};
 window.G10S_DEFAULTS = {{CUSTOM_DEFAULTS}};
 window.G10S_READONLY = {{CUSTOM_READONLY}};
+window.G10S_PAGE_COUNT = {{PAGE_COUNT}};
+window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
 </script>
 <script>
 (function () {
@@ -883,7 +910,8 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
   }
   function refresh() {
     document.querySelectorAll('section.on .stage').forEach(function (stage) {
-      var isCustom = stage.dataset.mode === 'custom';
+      // 两个自定义页的 data-mode 是 custom1/custom2，不能用 === 'custom' 判断
+      var isCustom = /^custom[0-9]$/.test(stage.dataset.mode || '');
       // 先还原到足够高再排卡片，之后按最低卡片收图；锚点/连线在 draw() 时按新尺寸重算。
       if (isCustom) stage.querySelector('.remote-frame').style.height = '1600px';
       stage.querySelectorAll('.side').forEach(layout);
@@ -958,12 +986,24 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
       opt.body = JSON.stringify(body);
     }
     return fetch(path, opt).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
+      // 服务端把拒绝原因写在 error 里（比如「已经有同名页面」），
+      // 只报 HTTP 400 用户不知道该改什么。
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+        return j;
+      });
     });
   }
-  var customEnabledForMode = false;
-  var MODE_LABELS = {edit:'对话模式', watch:'观看模式', custom:'自定义模式'};
+  function modeLabel(mode) {
+    if (mode === 'edit') return '对话模式';
+    if (mode === 'watch') return '观看模式';
+    var m = /^custom([0-9])$/.exec(mode);
+    return m ? pageNames[Number(m[1]) - 1] : mode;
+  }
+  function pageEnabled(i) {
+    var p = (fullCfg && fullCfg.pages && fullCfg.pages[i]) || {};
+    return !!p.enabled;
+  }
   function refreshModeButtons() {
     var btns = document.querySelectorAll('.mode-jump');
     if (!customReady) {
@@ -975,12 +1015,13 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
     api('/api/mode').then(function (r) {
       btns.forEach(function (b) {
         var mode = b.dataset.mode;
-        var disabled = mode === 'custom' && !customEnabledForMode;
+        var pg = /^custom([0-9])$/.exec(mode);
+        var disabled = !!pg && !pageEnabled(Number(pg[1]) - 1);
         var active = r.mode === mode;
         b.disabled = disabled;
         b.classList.toggle('on', active);
         b.textContent = active ? '当前模式' :
-                        (disabled ? '请先开启自定义模式' : '切换至' + (MODE_LABELS[mode] || mode));
+                        (disabled ? '请先开启本页切换' : '切换至' + modeLabel(mode));
       });
     }).catch(function () {
       btns.forEach(function (b) { b.disabled = true; b.textContent = '读取模式失败'; });
@@ -995,7 +1036,7 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
     });
     if (customReady) {
       api('/api/config').then(function (r) {
-        customEnabledForMode = !!r.config.custom_enabled;
+        fullCfg = r.config;
         refreshModeButtons();
       }).catch(refreshModeButtons);
     } else {
@@ -1003,8 +1044,9 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
     }
   }
 
-  function cstatus(msg, bad) {
-    var el = document.getElementById('customStatus');
+  function cstatus(i, msg, bad) {
+    var el = document.getElementById('status' + (i + 1));
+    if (!el) return;
     el.textContent = msg || '';
     el.style.color = bad ? '#B42318' : '#7C3AED';
   }
@@ -1060,26 +1102,58 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
       navigator.sendBeacon('/api/bye?t=' + encodeURIComponent(window.G10S_TOKEN));
     });
   }
-  var cLeft = document.getElementById('customLeft');
-  var cRight = document.getElementById('customRight');
-  var ctoggle = document.getElementById('customEnabled');
+  // ---------- 两个自定义页 ----------
+  // 两页共用同一套渲染逻辑，靠下标区分 DOM 与配置；除下标外没有任何「页 1 特例」。
+  var PAGE_COUNT = 2;
+  var DEFAULT_ICONS = window.G10S_DEFAULT_ICONS || ['', ''];
+  var pageEls = [];              // 每页的 DOM 引用
+  var pageNames = ['自定义 1', '自定义 2'];
+  var fullCfg = null;            // 最近一次的完整配置：两页存在同一份文件里，提交时不能丢另一页
   var cpoll = null;
+  var capturePage = -1;          // 正在等按键的是哪一页
 
-  function customCardEls() {
-    return document.querySelectorAll('#customLeft .custom-card, #customRight .custom-card');
+  function pageNo(i) { return i + 1; }
+
+  function buildPageEls() {
+    for (var i = 0; i < PAGE_COUNT; i++) {
+      var n = pageNo(i);
+      pageEls.push({
+        left: document.getElementById('custom' + n + 'Left'),
+        right: document.getElementById('custom' + n + 'Right'),
+        toggle: document.getElementById('enabled' + n),
+        status: document.getElementById('status' + n),
+        nameBtn: document.getElementById('pageName' + n),
+        nameErr: document.getElementById('pageNameErr' + n),
+        icon: document.getElementById('pageIcon' + n),
+        iconUp: document.getElementById('pageIconUp' + n),
+        iconReset: document.getElementById('pageIconReset' + n),
+        iconFile: document.getElementById('pageIconFile' + n),
+        reset: document.getElementById('resetPage' + n),
+        jump: document.querySelector('.mode-jump[data-mode="custom' + n + '"]')
+      });
+    }
+  }
+
+  function customCardEls(i) {
+    var els = pageEls[i];
+    return [].slice.call(els.left.querySelectorAll('.custom-card'))
+      .concat([].slice.call(els.right.querySelectorAll('.custom-card')));
   }
 
   var VOICE_TIP = '语音输入：按一次开始录音（自动把光标置入输入框），再按一次结束。' +
                   '中间按遥控器上任何其他键都会收尾。快捷键默认 Ctrl+Win，' +
                   '换了输入法就改成那个输入法自己的语音快捷键。';
 
-  function makeCards(cfg) {
-    [cLeft, cRight].forEach(function (side) { side.innerHTML = ''; });
+  function makeCards(i, cfg) {
+    var els = pageEls[i];
+    [els.left, els.right].forEach(function (side) { side.innerHTML = ''; });
+    var page = (cfg.pages && cfg.pages[i]) || {};
+    var bindings = page.bindings || {};
     var seenKeys = {};
     (window.G10S_SOURCES || []).forEach(function (s) {
       var layout = (window.G10S_CUSTOM_LAYOUT || {})[s.id];
       if (!layout) return;
-      var b = (cfg.bindings || {})[s.id] || {};
+      var b = bindings[s.id] || {};
       var def = (window.G10S_DEFAULTS || {})[s.id] || ['未设置', ''];
       var acts = b.actions || (b.vk ? [{kind:'key', mods:b.mods || [], vk:b.vk}] : []);
       var keyAct = null, mouseAct = null, voiceAct = null;
@@ -1169,7 +1243,7 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
         mouseSel.classList.toggle('active', !!(card.dataset.mouseKind || card.dataset.voice));
         card.classList.toggle('default', !btn.dataset.vk && !card.dataset.mouseKind);
         card.dataset.kind = (btn.dataset.vk || card.dataset.mouseKind) ? 'on' : 'off';
-        autoSave(card.dataset.voice ? '已改为语音输入' : '动作类型已自动保存');
+        autoSave(i, card.dataset.voice ? '已改为语音输入' : '动作类型已自动保存');
       });
       var del = document.createElement('button');
       del.type = 'button'; del.className = 'combo-del'; del.textContent = '×';
@@ -1179,10 +1253,10 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
         if (card.dataset.capturing === '1') {
           api('/api/capture/cancel', 'POST').then(function () {
             endCaptureUI(card, true);
-            cstatus('已取消捕获');
-          }).catch(function (e) { cstatus('取消捕获失败：' + e.message, true); });
+            cstatus(i, '已取消捕获');
+          }).catch(function (e) { cstatus(i, '取消捕获失败：' + e.message, true); });
         } else {
-          clearMapping(card);
+          clearMapping(i, card);
         }
       });
       capRow.appendChild(btn); capRow.appendChild(mouseSel); capRow.appendChild(del);
@@ -1192,13 +1266,13 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
       var noteTimer = null;
       note.addEventListener('input', function () {
         clearTimeout(noteTimer);
-        noteTimer = setTimeout(function () { autoSave('备注已自动保存'); }, 400);
+        noteTimer = setTimeout(function () { autoSave(i, '备注已自动保存'); }, 400);
       });
       actions.appendChild(capRow); actions.appendChild(note);
       card.appendChild(actions);
-      btn.addEventListener('click', function () { startCapture(s.id, btn, card); });
+      btn.addEventListener('click', function () { startCapture(i, s.id, btn, card); });
       btn.title = isVoice ? VOICE_TIP : '点击后按键盘上的快捷键';
-      (layout.side === 'right' ? cRight : cLeft).appendChild(card);
+      (layout.side === 'right' ? els.right : els.left).appendChild(card);
     });
     (window.G10S_READONLY || []).forEach(function (r) {
       var card = document.createElement('div');
@@ -1217,13 +1291,15 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
       var d = document.createElement('div');
       d.className = 'd'; d.textContent = r.note;
       card.appendChild(d);
-      (r.side === 'right' ? cRight : cLeft).appendChild(card);
+      (r.side === 'right' ? els.right : els.left).appendChild(card);
     });
     requestAnimationFrame(refresh);
   }
-  function currentConfig() {
+
+  // 从某一页的 DOM 收集绑定。只返回这一页，另一个页面的数据在合并时保留。
+  function pageConfig(i) {
     var bindings = {};
-    customCardEls().forEach(function (card) {
+    customCardEls(i).forEach(function (card) {
       var btn = card.querySelector('.combo');
       if (!btn) return;
       var acts = [];
@@ -1246,15 +1322,28 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
         note: card.querySelector('.note').value
       };
     });
-    return { custom_enabled: ctoggle.checked, bindings: bindings };
-  }
-  function autoSave(msg) {
-    api('/api/config', 'POST', { config: currentConfig() }).then(function () {
-      cstatus(msg || '已自动保存');
-    }).catch(function (e) { cstatus('自动保存失败：' + e.message, true); });
+    return { enabled: pageEls[i].toggle.checked, bindings: bindings };
   }
 
-  function clearMapping(card) {
+  // 保存某一页：把这一页的值合并进最近一次的完整配置再整体提交。
+  // 不能只提交一页 —— 服务端是按整份文件覆盖的，另一页会被清空。
+  function autoSave(i, msg) {
+    if (!customReady) return;
+    var base = fullCfg ? JSON.parse(JSON.stringify(fullCfg)) : { schema: 2, pages: [] };
+    if (!Array.isArray(base.pages)) base.pages = [];
+    while (base.pages.length < PAGE_COUNT) base.pages.push({});
+    var mine = pageConfig(i);
+    base.pages[i] = Object.assign({}, base.pages[i],
+                                  { enabled: mine.enabled, bindings: mine.bindings });
+    base.schema = 2;
+    api('/api/config', 'POST', { config: base }).then(function (r) {
+      fullCfg = r.config;
+      cstatus(i, msg || '已自动保存');
+      refreshModeButtons();
+    }).catch(function (e) { cstatus(i, '自动保存失败：' + e.message, true); });
+  }
+
+  function clearMapping(i, card) {
     var btn = card.querySelector('.combo');
     if (!btn) return;
     btn.dataset.vk = '';
@@ -1270,10 +1359,11 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
     card.querySelector('.v').textContent = card.dataset.defaultLabel || '';
     card.querySelector('.note').value = '';
     card.querySelector('.note').placeholder = card.dataset.defaultNote || '';
-    autoSave('已去掉该按键的映射');
+    autoSave(i, '已去掉该按键的映射');
   }
   function endCaptureUI(card, restoreLabel) {
     if (cpoll) { clearInterval(cpoll); cpoll = null; }
+    capturePage = -1;
     card.classList.remove('capturing');
     delete card.dataset.capturing;
     var btn = card.querySelector('.combo');
@@ -1286,20 +1376,23 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
       delete btn.dataset.prevLabel;
     }
   }
-  function startCapture(id, btn, card) {
-    if (cpoll) { cstatus('已有一次捕获在进行中，请先完成或取消'); return; }
+  function startCapture(i, id, btn, card) {
+    if (cpoll) { cstatus(i, '已有一次捕获在进行中，请先完成或取消'); return; }
     card.dataset.capturing = '1';
+    capturePage = i;
     btn.dataset.prevLabel = btn.textContent;
     card.querySelector('.combo-del').title = '取消捕获';
-    cstatus('请按下快捷键…（Esc 可捕获，点右侧 × 取消，10 秒超时）');
+    cstatus(i, '请按下快捷键…（Esc 可捕获，点右侧 × 取消，10 秒超时）');
     card.classList.add('capturing');
-    api('/api/capture/start', 'POST', { source: id }).then(function () {
+    api('/api/capture/start', 'POST', { source: id, page: pageNo(i) }).then(function () {
       cpoll = setInterval(function () {
         api('/api/capture/result').then(function (r) {
           var res = r.result;
           if (res.state === 'waiting') return;
+          // 结果带页码：把页面 1 的捕获写进页面 2 是这里唯一可能串页的地方
+          var mine = (res.page === undefined || res.page === capturePage);
           endCaptureUI(card, res.state !== 'done');
-          if (res.state === 'done') {
+          if (res.state === 'done' && mine) {
             btn.dataset.vk = res.combo.vk;
             btn.dataset.mods = JSON.stringify(res.combo.mods);
             btn.textContent = res.combo.label;
@@ -1307,67 +1400,201 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
             card.classList.remove('default');
             card.dataset.kind = 'on';
             card.querySelector('.v').textContent = res.combo.label;
-            cstatus('已捕获 ' + res.combo.label + '，已自动保存');
-            autoSave('已捕获 ' + res.combo.label + '，已自动保存');
+            cstatus(i, '已捕获 ' + res.combo.label + '，已自动保存');
+            autoSave(i, '已捕获 ' + res.combo.label + '，已自动保存');
           } else if (res.state === 'timeout') {
-            cstatus('捕获超时，请重试', true);
+            cstatus(i, '捕获超时，请重试', true);
+          } else if (!mine) {
+            cstatus(i, '这次按键属于另一页，已丢弃', true);
           } else {
-            cstatus('已取消');
+            cstatus(i, '已取消');
           }
         }).catch(function (e) {
           endCaptureUI(card, true);
-          cstatus('通信失败：' + e.message, true);
+          cstatus(i, '通信失败：' + e.message, true);
         });
       }, 200);
     }).catch(function (e) {
       endCaptureUI(card, true);
-      cstatus('启动捕获失败：' + e.message, true);
+      cstatus(i, '启动捕获失败：' + e.message, true);
     });
   }
-  function initCustom() {
-    if (!customReady) {
-      cstatus('请从托盘打开「按键说明」，才能使用改键功能。', true);
-      document.querySelectorAll('.custom-tools button, #customEnabled').forEach(function (x) {
-        x.disabled = true;
+
+  // 改名字：点击标题原地变输入框，回车或失焦保存，Esc 取消。
+  function applyNames(cfg) {
+    for (var i = 0; i < PAGE_COUNT; i++) {
+      var page = (cfg.pages && cfg.pages[i]) || {};
+      var name = page.name || ('自定义 ' + pageNo(i));
+      pageNames[i] = name;
+      var nav = document.getElementById('navPage' + pageNo(i));
+      if (nav) nav.textContent = name;
+      var title = pageEls[i].nameBtn.querySelector('.name-text');
+      if (title) title.textContent = name;
+      var modeName = document.getElementById('modeName' + pageNo(i));
+      if (modeName) modeName.textContent = name;
+    }
+    refreshModeButtons();
+  }
+
+  function startRename(i, keepErr, preset) {
+    var btn = pageEls[i].nameBtn;
+    if (btn.dataset.editing === '1') return;
+    var err = pageEls[i].nameErr;
+    if (!keepErr) err.textContent = '';   // 用户重新开始输入时才清掉上一次的红字
+    btn.dataset.editing = '1';
+    var old = btn.innerHTML;
+    var inp = document.createElement('input');
+    inp.className = 'name-input';
+    inp.type = 'text';
+    inp.maxLength = 8;
+    inp.value = preset !== undefined ? preset : pageNames[i];
+    btn.textContent = '';
+    btn.appendChild(inp);
+    inp.focus();
+    inp.select();
+    var settled = false;
+    function finish(save) {
+      if (settled) return;
+      settled = true;
+      btn.innerHTML = old;
+      btn.dataset.editing = '';
+      if (!save) return;
+      var val = inp.value;
+      api('/api/page/rename', 'POST', { page: pageNo(i), name: val }).then(function (r) {
+        fullCfg = r.config;
+        applyNames(fullCfg);
+        err.textContent = '';
+        cstatus(i, '名字已保存，菜单和浮动提示都已更新');
+      }).catch(function (e) {
+        err.textContent = e.message;
+        cstatus(i, e.message, true);
+        // 把输入框连同刚才敲的内容放回去，红字保留 —— 用户改一个字就能再提交
+        setTimeout(function () { startRename(i, true, val); }, 0);
       });
+    }
+    inp.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    inp.addEventListener('blur', function () { finish(true); });
+  }
+
+  function refreshIconThumb(i) {
+    var page = (fullCfg && fullCfg.pages && fullCfg.pages[i]) || {};
+    var img = pageEls[i].icon;
+    if (page.icon) {
+      img.src = '/api/icon?page=' + pageNo(i) +
+                '&t=' + encodeURIComponent(window.G10S_TOKEN) + '&v=' + Date.now();
+      img.classList.remove('is-default');
+    } else {
+      img.src = DEFAULT_ICONS[i];
+      img.classList.add('is-default');
+    }
+    var modeIcon = document.getElementById('modeIcon' + pageNo(i));
+    if (modeIcon && img.src) modeIcon.src = img.src;
+  }
+
+  function initPageIcon(i) {
+    var els = pageEls[i];
+    els.iconUp.addEventListener('click', function () { els.iconFile.click(); });
+    els.iconFile.addEventListener('change', function () {
+      var f = els.iconFile.files && els.iconFile.files[0];
+      els.iconFile.value = '';
+      if (!f) return;
+      if (f.size > 2 * 1024 * 1024) {
+        cstatus(i, '图片不能超过 2 MB', true);
+        return;
+      }
+      f.arrayBuffer().then(function (buf) {
+        return fetch('/api/icon?page=' + pageNo(i), {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'X-G10S-Token': window.G10S_TOKEN || '',
+                     'Content-Type': 'application/octet-stream' },
+          body: buf
+        }).then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (j) {
+            if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+            return j;
+          });
+        });
+      }).then(function (j) {
+        fullCfg = j.config;
+        refreshIconThumb(i);
+        cstatus(i, '图标已更新，托盘图标立即生效');
+      }).catch(function (e) {
+        cstatus(i, '图标上传失败：' + e.message, true);
+      });
+    });
+    els.iconReset.addEventListener('click', function () {
+      api('/api/icon/reset', 'POST', { page: pageNo(i) }).then(function (j) {
+        fullCfg = j.config;
+        refreshIconThumb(i);
+        cstatus(i, '已恢复默认图标');
+      }).catch(function (e) {
+        cstatus(i, '恢复默认失败：' + e.message, true);
+      });
+    });
+  }
+
+  function resetPage(i) {
+    customCardEls(i).forEach(function (card) {
+      var b = card.querySelector('.combo');
+      if (!b) return;
+      b.dataset.vk = ''; b.dataset.mods = '[]';
+      b.textContent = '点击捕获快捷键'; b.classList.remove('set');
+      card.dataset.voice = '';
+      card.dataset.mouseKind = ''; card.dataset.delta = ''; card.dataset.button = '';
+      var sel = card.querySelector('.mouse-sel');
+      if (sel) { sel.value = ''; sel.classList.remove('active'); }
+      card.classList.add('default');
+      card.dataset.kind = 'off';
+      card.querySelector('.v').textContent = card.dataset.defaultLabel || '未设置';
+      card.querySelector('.note').value = '';
+      card.querySelector('.note').placeholder = card.dataset.defaultNote || '';
+    });
+    cstatus(i, '已清空，正在自动保存');
+    autoSave(i, '已清空并自动保存');
+  }
+
+  function initCustom() {
+    buildPageEls();
+    if (!customReady) {
+      cstatus(0, '请从托盘打开「按键说明」，才能使用改键功能。', true);
+      document.querySelectorAll('.custom-tools button, .custom-tools input, .page-bar button')
+        .forEach(function (x) { x.disabled = true; });
       return;
     }
+    for (var i = 0; i < PAGE_COUNT; i++) {
+      (function (idx) {
+        var els = pageEls[idx];
+        els.nameBtn.addEventListener('click', function (e) {
+          if (e.target.tagName === 'INPUT') return;
+          startRename(idx);
+        });
+        els.reset.addEventListener('click', function () { resetPage(idx); });
+        els.toggle.addEventListener('change', function () {
+          autoSave(idx, '开关已自动保存');
+        });
+        initPageIcon(idx);
+      })(i);
+    }
     api('/api/config').then(function (r) {
-      ctoggle.checked = !!r.config.custom_enabled;
-      customEnabledForMode = ctoggle.checked;
-      makeCards(r.config);
-      refreshModeButtons();
-    }).catch(function (e) { cstatus('读取配置失败：' + e.message, true); });
-    document.getElementById('resetCustom').addEventListener('click', function () {
-      customCardEls().forEach(function (card) {
-        var b = card.querySelector('.combo');
-        if (!b) return;
-        b.dataset.vk = ''; b.dataset.mods = '[]';
-        b.textContent = '点击捕获快捷键'; b.classList.remove('set');
-        card.dataset.voice = '';
-        card.dataset.mouseKind = ''; card.dataset.delta = ''; card.dataset.button = '';
-        var sel = card.querySelector('.mouse-sel');
-        if (sel) { sel.value = ''; sel.classList.remove('active'); }
-        card.classList.add('default');
-        card.dataset.kind = 'off';
-        card.querySelector('.v').textContent = card.dataset.defaultLabel || '未设置';
-        card.querySelector('.note').value = '';
-        card.querySelector('.note').placeholder = card.dataset.defaultNote || '';
-
-      });
-      cstatus('已清空，正在自动保存');
-      autoSave('已清空并自动保存');
-    });
-    ctoggle.addEventListener('change', function () {
-      customEnabledForMode = ctoggle.checked;
-      refreshModeButtons();
-      autoSave('开关已自动保存');
-    });
+      fullCfg = r.config;
+      for (var i = 0; i < PAGE_COUNT; i++) {
+        var page = (r.config.pages && r.config.pages[i]) || {};
+        pageEls[i].toggle.checked = !!page.enabled;
+        makeCards(i, r.config);
+        refreshIconThumb(i);
+      }
+      applyNames(r.config);
+    }).catch(function (e) { cstatus(0, '读取配置失败：' + e.message, true); });
   }
+
   initModeButtons();
   initCustom();
 
-  var m = location.hash.match(/^#(p[1-6])$/);
+  var m = location.hash.match(/^#(p[1-7])$/);
   if (m) activate(m[1]);
 
   window.addEventListener('load', refresh);
@@ -1383,13 +1610,63 @@ window.G10S_READONLY = {{CUSTOM_READONLY}};
 """
 
 
+# 两个自定义页共用这一份结构；%(n)d 是页号（1 起算）。
+# 两页必须一模一样 —— 除了页号，任何差异都会变成「只有某一页才有的怪毛病」。
+CUSTOM_SECTION_TPL = """  <section id="p%(sec)d">
+    <p class="lead">这是<strong>自定义页 %(n)d</strong>：点卡片左边的按钮后按键盘组合，或在中间下拉选鼠标按键 / 滚轮；两者可同时保留，右边 × 清空。修改会<b>自动保存</b>。该页<b>默认关闭</b>，要由你主动打开开关才会参与快捷切换。</p>
+    <div class="custom-tools">
+      <button type="button" class="mode-jump" data-mode="custom%(n)d">切换至自定义 %(n)d</button>
+      <label class="switch"><input type="checkbox" id="enabled%(n)d"><span class="slider"></span></label>
+      <span class="switch-label">允许静音键 / 托盘左键切到本页</span>
+      <button id="resetPage%(n)d" type="button">清空全部</button>
+    </div>
+    <div class="page-bar">
+      <div>
+        <button type="button" class="page-name" id="pageName%(n)d" title="点击改名（最多 8 个字）"><span class="name-text">自定义 %(n)d</span><span class="pencil">✎</span></button>
+        <span class="page-name-err" id="pageNameErr%(n)d"></span>
+      </div>
+      <div class="page-icons">
+        <img id="pageIcon%(n)d" src="{{ICON_CUSTOM%(n)d}}" alt="页面图标">
+        <button type="button" id="pageIconUp%(n)d">换图标</button>
+        <button type="button" class="link" id="pageIconReset%(n)d">恢复默认</button>
+        <span class="tip">建议 64×64 以上</span>
+        <input type="file" accept="image/png,image/jpeg,image/x-icon,.ico" hidden id="pageIconFile%(n)d">
+      </div>
+    </div>
+    <div class="stage custom-stage" data-mode="custom%(n)d">
+      <div class="side left" id="custom%(n)dLeft" data-gap="20"></div>
+      <div class="remote-frame">
+        <img src="{{REMOTE}}" alt="遥控器">
+        {{ANCHORS}}
+      </div>
+      <div class="side right" id="custom%(n)dRight" data-gap="20"></div>
+      <svg class="wires" aria-hidden="true"></svg>
+    </div>
+    <div class="custom-status" id="status%(n)d"></div>
+    <p class="foot">灰色卡片显示出厂默认行为；不可改的按钮也一并列出，标题已注明。未设置的按键在本页保持原生行为。键盘上的键（方向、DEL、灯泡、PgUp/PgDn）按住就会持续执行右侧动作、松手即停；麦克风、OK、播放、返回这几个键遥控器每次只发一条信号，按住不会连发。音量 + / − 是个例外：遥控器同样只发一条，但改建后由程序按 Windows 键盘的重复节奏（延迟与重复速度取自系统设置）替你连发，松手就停。动作类型选「语音输入」时，按一次开始录音、再按一次结束，期间按遥控器上任何其他键都会收尾。音量 + / − 改建后，系统仍会先改音量，程序按住期间把它守住、松手后再校验一次，所以音量条可能闪一下，但最终会回到按下前的值。</p>
+  </section>
+"""
+
+
+def build_custom_sections():
+    # n=页号(1/2)，sec=页签序号：两个自定义页占 p4、p5
+    return "\n".join(CUSTOM_SECTION_TPL % {"n": i + 1, "sec": i + 4} for i in range(2))
+
+
 def main():
     html = (TPL
             .replace("{{VERSION}}", "v" + read_version())
             .replace("{{CHANGELOG}}", build_changelog())
             .replace("{{ICON_DIALOG}}", data_uri(ICON_DIALOG, "image/png"))
             .replace("{{ICON_WATCH}}", data_uri(ICON_WATCH, "image/png"))
-            .replace("{{ICON_CUSTOM}}", data_uri(ICON_CUSTOM, "image/png"))
+            .replace("{{PAGE_COUNT}}", "2")
+            # 两个页面的整段 HTML 必须先注入：里面还带着 {{ICON_CUSTOMn}} / {{REMOTE}}
+            # / {{ANCHORS}}，这些要留给后面的替换统一处理。
+            .replace("{{CUSTOM_SECTIONS}}", build_custom_sections())
+            .replace("{{ICON_CUSTOM1_JS}}", json.dumps(data_uri(ICON_CUSTOM1, "image/png")))
+            .replace("{{ICON_CUSTOM2_JS}}", json.dumps(data_uri(ICON_CUSTOM2, "image/png")))
+            .replace("{{ICON_CUSTOM1}}", data_uri(ICON_CUSTOM1, "image/png"))
+            .replace("{{ICON_CUSTOM2}}", data_uri(ICON_CUSTOM2, "image/png"))
             .replace("{{CUSTOM_SOURCES}}", json.dumps(custom_mode.SOURCES, ensure_ascii=False))
             .replace("{{CUSTOM_LAYOUT}}", custom_layout_json())
             .replace("{{CUSTOM_DEFAULTS}}", json.dumps(CUSTOM_DEFAULTS, ensure_ascii=False))

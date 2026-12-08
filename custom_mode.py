@@ -34,6 +34,63 @@ SOURCES = [
 ]
 SOURCE_BY_ID = {s["id"]: s for s in SOURCES}
 
+# ---------------- 自定义页（固定两页）----------------
+# 页数是写死的：不做增删，页序号同时就是「第几个自定义模式」。
+# 模式 id 用 custom1/custom2，页 index 用 0/1，两者只在这里对一次。
+PAGE_COUNT = 2
+PAGE_IDS = ("custom1", "custom2")
+PAGE_MODES = {pid: i for i, pid in enumerate(PAGE_IDS)}
+DEFAULT_PAGE_NAMES = ("自定义 1", "自定义 2")
+NAME_MAX = 8
+
+
+def page_index(mode):
+    """模式 id -> 页序号；不是自定义页返回 None。"""
+    return PAGE_MODES.get(mode)
+
+
+def default_page(i):
+    # 默认关闭：里面还没有任何用户设定，不能悄悄接管快捷切换。
+    return {"name": DEFAULT_PAGE_NAMES[i], "enabled": False, "icon": "", "bindings": {}}
+
+
+def page_entry(cfg, i):
+    """越界也安全：缺项按默认页返回，调用方不必自己判空。"""
+    pages = cfg.get("pages") if isinstance(cfg, dict) else None
+    if isinstance(pages, list) and 0 <= i < len(pages) and isinstance(pages[i], dict):
+        return pages[i]
+    return default_page(i)
+
+
+def page_name(cfg, i):
+    return page_entry(cfg, i).get("name") or DEFAULT_PAGE_NAMES[i]
+
+
+def page_enabled(cfg, i):
+    return bool(page_entry(cfg, i).get("enabled"))
+
+
+def clean_page_name(raw):
+    """配置层兜底：去掉控制字符与首尾空格，超长截断。接口层另有严格校验。"""
+    if not isinstance(raw, str):
+        return ""
+    name = "".join(ch for ch in raw if ch.isprintable()).strip()
+    return name[:NAME_MAX]
+
+
+def validate_page_name(cfg, i, raw):
+    """改名接口的校验。返回 (名字, 错误文案)；错误文案为 None 表示通过。"""
+    if not isinstance(raw, str):
+        return "", "名字不能为空"
+    name = "".join(ch for ch in raw if ch.isprintable()).strip()
+    if not name:
+        return "", "名字不能为空"
+    if len(name) > NAME_MAX:
+        return "", "名字最多 %d 个字" % NAME_MAX
+    if name == page_name(cfg, 1 - i):
+        return "", "已经有同名页面"
+    return name, None
+
 VK_SHIFT, VK_CONTROL, VK_MENU = 0x10, 0x11, 0x12
 VK_LWIN, VK_RWIN, VK_WIN_ALT = 0x5B, 0x5C, 0xFC  # 0xFC 是某些设备上报的 Win（VK_NONAME 保留值）
 WIN_KEYS = {VK_LWIN, VK_RWIN, VK_WIN_ALT}
@@ -179,11 +236,70 @@ def normalize_action(raw):
 CONFIG_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"),
                           "G10S-Remote")
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
+ICON_DIR = os.path.join(CONFIG_DIR, "icons")
+ICON_MAX_BYTES = 2 * 1024 * 1024
+ICON_MIME = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+             "ico": "image/x-icon"}
+ICON_EXTS = ("png", "jpg", "ico")
 
 
 def default_config():
-    # 默认关闭：里面还没有任何用户设定，不能悄悄接管快捷切换，必须用户主动开启。
-    return {"schema": 1, "custom_enabled": False, "bindings": {}}
+    return {"schema": 2, "pages": [default_page(0), default_page(1)]}
+
+
+def clean_icon_name(raw):
+    """只接受 page-1.png 这种本程序自己写的文件名，挡住路径穿越。"""
+    if not isinstance(raw, str):
+        return ""
+    base = os.path.basename(raw.strip())
+    if "." not in base:
+        return ""
+    stem, ext = base.rsplit(".", 1)
+    ext = ext.lower()
+    if stem in ("page-1", "page-2") and ext in ICON_MIME:
+        return "%s.%s" % (stem, ext)
+    return ""
+
+
+def icon_path(name):
+    return os.path.join(ICON_DIR, name)
+
+
+def detect_image(data):
+    """按魔数判类型，不信扩展名。"""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if data.startswith(b"\x00\x00\x01\x00"):
+        return "ico"
+    return None
+
+
+def remove_page_icon_files(i):
+    """删掉某一页所有可能后缀的旧图标，避免换格式后残留。"""
+    for ext in ICON_MIME:
+        try:
+            os.remove(icon_path("page-%d.%s" % (i + 1, ext)))
+        except OSError:
+            pass
+
+
+def save_page_icon(i, data):
+    """写入图标文件，返回文件名（存进配置）。失败抛 ValueError，文案给用户看。"""
+    if not data:
+        raise ValueError("没有收到图片内容")
+    if len(data) > ICON_MAX_BYTES:
+        raise ValueError("图片不能超过 2 MB")
+    kind = detect_image(data)
+    if kind not in ICON_EXTS:
+        raise ValueError("只支持 PNG / JPG / ICO")
+    os.makedirs(ICON_DIR, exist_ok=True)
+    remove_page_icon_files(i)
+    name = "page-%d.%s" % (i + 1, kind)
+    with open(icon_path(name), "wb") as f:
+        f.write(data)
+    return name
 
 
 def _migrate_win_combo(action):
@@ -202,13 +318,38 @@ def _migrate_win_combo(action):
 
 
 def normalize_config(raw):
-    """只保留合法源键与合法目标，坏数据不会让程序启动时炸掉。"""
+    """只保留合法源键与合法目标，坏数据不会让程序启动时炸掉。
+
+    schema 1（v0.0.7 及以前）是扁平的 custom_enabled + bindings，读到就整份
+    挪进页面 1，页面 2 保持空白且关闭 —— 升级后行为与旧版完全一致。
+    """
     cfg = default_config()
     if not isinstance(raw, dict):
         return cfg
-    cfg["custom_enabled"] = bool(raw.get("custom_enabled", True))
+    pages_raw = raw.get("pages")
+    if isinstance(pages_raw, list) and pages_raw:
+        for i in range(PAGE_COUNT):
+            src = pages_raw[i] if i < len(pages_raw) and isinstance(pages_raw[i], dict) else {}
+            page = cfg["pages"][i]
+            page["name"] = clean_page_name(src.get("name")) or DEFAULT_PAGE_NAMES[i]
+            page["enabled"] = bool(src.get("enabled", False))
+            page["icon"] = clean_icon_name(src.get("icon"))
+            page["bindings"] = _normalize_bindings(src.get("bindings"))
+    else:
+        # schema 1 迁移：custom_enabled 缺字段时旧版按「开」处理，这里保持一致
+        cfg["pages"][0]["bindings"] = _normalize_bindings(raw.get("bindings"))
+        cfg["pages"][0]["enabled"] = bool(raw.get("custom_enabled", True))
+    # 手改过配置文件导致重名时，第二页让位；仍相同就让第一页回默认名。
+    if cfg["pages"][0]["name"] == cfg["pages"][1]["name"]:
+        cfg["pages"][1]["name"] = DEFAULT_PAGE_NAMES[1]
+        if cfg["pages"][0]["name"] == cfg["pages"][1]["name"]:
+            cfg["pages"][0]["name"] = DEFAULT_PAGE_NAMES[0]
+    return cfg
+
+
+def _normalize_bindings(raw_bindings):
+    """一张 bindings 表 -> 规整后的 bindings 表；两页共用同一套规则。"""
     bindings = {}
-    raw_bindings = raw.get("bindings")
     if isinstance(raw_bindings, dict):
         for src_id, entry in raw_bindings.items():
             if src_id not in SOURCE_BY_ID or not isinstance(entry, dict):
@@ -238,8 +379,7 @@ def normalize_config(raw):
                 binding["mods"] = key_action["mods"]
                 binding["vk"] = key_action["vk"]
             bindings[src_id] = binding
-    cfg["bindings"] = bindings
-    return cfg
+    return bindings
 
 
 def load_config():
@@ -248,6 +388,20 @@ def load_config():
             return normalize_config(json.load(f))
     except (OSError, ValueError):
         return default_config()
+
+
+def load_raw():
+    """磁盘上的原始配置，不做任何规整。
+
+    启动时用它判断「是不是还需要迁移落盘」——normalize 之后看不出版本差异。
+    读不到或坏数据一律返回 {}（此时不写盘，免得把坏文件覆盖掉丢了证据）。
+    """
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            raw = json.load(f)
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def save_config(cfg):
@@ -260,8 +414,8 @@ def save_config(cfg):
     return cfg
 
 
-def build_tables(cfg):
-    """把配置转成 bridge.py 的 action 元组：{源键: (kind, target, 文案)}。
+def build_tables(cfg, page=0):
+    """把某一页的配置转成 bridge.py 的 action 元组：{源键: (kind, target, 文案)}。
 
     两条规则：
 
@@ -272,7 +426,7 @@ def build_tables(cfg):
     - **语音**：`kind="voice"` 生成 voice 动作，由语音状态机注入（不带 MAGIC_EXTRA）。
     """
     vk_table, consumer_table, mouse_table = {}, {}, {}
-    for src_id, entry in cfg.get("bindings", {}).items():
+    for src_id, entry in page_entry(cfg, page).get("bindings", {}).items():
         src = SOURCE_BY_ID.get(src_id)
         if src is None:
             continue
@@ -354,17 +508,21 @@ class CaptureState:
         self.lock = threading.RLock()
         self.active = False
         self.source = None
+        self.page = 0
         self.status = "idle"
         self.mods = set()
         self.result = None
         self.deadline = 0.0
 
-    def start(self, source_id, timeout=10.0):
+    def start(self, source_id, page=0, timeout=10.0):
         if source_id not in SOURCE_BY_ID:
             raise ValueError("未知源键: %r" % (source_id,))
+        if not 0 <= page < PAGE_COUNT:
+            raise ValueError("未知页面: %r" % (page,))
         with self.lock:
             self.active = True
             self.source = source_id
+            self.page = page
             self.status = "waiting"
             self.mods = current_modifiers()
             self.result = None
@@ -423,16 +581,18 @@ class CaptureState:
         with self.lock:
             if self.status == "done":
                 combo = self.result
+                page = self.page
                 self.status = "idle"
                 self.result = None
                 self.source = None
-                return {"state": "done", "combo": combo}
+                return {"state": "done", "combo": combo, "page": page}
             if self.status == "timeout":
+                page = self.page
                 self.status = "idle"
                 self.source = None
-                return {"state": "timeout"}
+                return {"state": "timeout", "page": page}
             if self.active:
-                return {"state": "waiting", "source": self.source}
+                return {"state": "waiting", "source": self.source, "page": self.page}
             return {"state": "idle"}
 
 
@@ -554,6 +714,54 @@ class ControlServer:
                 except (ValueError, UnicodeDecodeError):
                     return {}
 
+            def _page_arg(self, payload=None):
+                """页码：接口里一律 1 起算（和前端一致），内部转成 0 起算。"""
+                raw = None
+                q = parse_qs(urlsplit(self.path).query)
+                if "page" in q:
+                    raw = q["page"][0]
+                elif isinstance(payload, dict):
+                    raw = payload.get("page")
+                try:
+                    n = int(raw)
+                except (TypeError, ValueError):
+                    return None
+                return n - 1 if 1 <= n <= PAGE_COUNT else None
+
+            def _upload_icon(self):
+                i = self._page_arg()
+                if i is None:
+                    self._json(400, {"ok": False, "error": "页码无效"})
+                    return
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    n = 0
+                if n <= 0:
+                    self._json(400, {"ok": False, "error": "没有收到图片内容"})
+                    return
+                if n > ICON_MAX_BYTES:
+                    # keep-alive 下必须把 body 吃掉，否则下一个请求会从这个 body 开始解析
+                    try:
+                        self.rfile.read(min(n, 8 * 1024 * 1024))
+                    except OSError:
+                        pass
+                    self._json(413, {"ok": False, "error": "图片不能超过 2 MB"})
+                    return
+                data = self.rfile.read(n)
+                try:
+                    name = save_page_icon(i, data)
+                except ValueError as e:
+                    self._json(400, {"ok": False, "error": str(e)})
+                    return
+                cfg = load_config()
+                cfg["pages"][i]["icon"] = name
+                cfg = save_config(cfg)
+                if owner.on_config_saved:
+                    owner.on_config_saved(cfg)
+                owner.on_event("自定义页 %d 图标已更新" % (i + 1))
+                self._json(200, {"ok": True, "icon": name, "config": cfg})
+
             def do_GET(self):
                 path = urlsplit(self.path).path
                 if path in ("/", "/help.html"):
@@ -599,6 +807,30 @@ class ControlServer:
                     mode = owner.on_get_mode() if owner.on_get_mode else None
                     self._json(200, {"ok": True, "mode": mode})
                     return
+                if path == "/api/icon":
+                    # 页内缩略图用：直接回图片字节。带上 mtime 由前端做缓存失效。
+                    if not self._authorized():
+                        self._json(403, {"error": "forbidden"})
+                        return
+                    i = self._page_arg()
+                    if i is None:
+                        self._json(400, {"error": "bad page"})
+                        return
+                    name = page_entry(load_config(), i).get("icon") or ""
+                    full = icon_path(name) if name else ""
+                    if not name or not os.path.exists(full):
+                        self._json(404, {"error": "no icon"})
+                        return
+                    try:
+                        with open(full, "rb") as f:
+                            data = f.read()
+                    except OSError:
+                        self._json(404, {"error": "no icon"})
+                        return
+                    mime = ICON_MIME.get(name.rsplit(".", 1)[-1].lower(),
+                                         "application/octet-stream")
+                    self._send(200, data, mime)
+                    return
                 if path == "/api/capture/result":
                     if not self._authorized():
                         self._json(403, {"error": "forbidden"})
@@ -612,6 +844,10 @@ class ControlServer:
                 if not self._authorized():
                     self._json(403, {"error": "forbidden"})
                     return
+                if path == "/api/icon":
+                    # body 是图片原始字节，不能按 JSON 读
+                    self._upload_icon()
+                    return
                 payload = self._body()
                 if path == "/api/config":
                     cfg = save_config(payload.get("config", payload))
@@ -619,12 +855,43 @@ class ControlServer:
                         owner.on_config_saved(cfg)
                     owner.on_event("自定义配置已保存")
                     self._json(200, {"ok": True, "config": cfg})
+                elif path == "/api/page/rename":
+                    i = self._page_arg(payload)
+                    if i is None:
+                        self._json(400, {"ok": False, "error": "页码无效"})
+                        return
+                    cfg = load_config()
+                    name, err = validate_page_name(cfg, i, payload.get("name"))
+                    if err:
+                        self._json(400, {"ok": False, "error": err})
+                        return
+                    cfg["pages"][i]["name"] = name
+                    cfg = save_config(cfg)
+                    if owner.on_config_saved:
+                        owner.on_config_saved(cfg)
+                    owner.on_event("自定义页 %d 改名为「%s」" % (i + 1, name))
+                    self._json(200, {"ok": True, "name": name, "config": cfg})
+                elif path == "/api/icon/reset":
+                    i = self._page_arg(payload)
+                    if i is None:
+                        self._json(400, {"ok": False, "error": "页码无效"})
+                        return
+                    remove_page_icon_files(i)
+                    cfg = load_config()
+                    cfg["pages"][i]["icon"] = ""
+                    cfg = save_config(cfg)
+                    if owner.on_config_saved:
+                        owner.on_config_saved(cfg)
+                    owner.on_event("自定义页 %d 图标已恢复默认" % (i + 1))
+                    self._json(200, {"ok": True, "config": cfg})
                 elif path == "/api/capture/start":
                     source = payload.get("source")
+                    page = self._page_arg(payload)
                     try:
-                        owner.state.start(source)
-                        owner.on_event("开始捕获快捷键：%s" %
-                                       SOURCE_BY_ID[source]["label"])
+                        owner.state.start(source, page if page is not None else 0)
+                        owner.on_event("开始捕获快捷键：%s（自定义页 %d）" %
+                                       (SOURCE_BY_ID[source]["label"],
+                                        (page if page is not None else 0) + 1))
                         self._json(200, {"ok": True})
                     except (ValueError, KeyError) as e:
                         self._json(400, {"error": str(e)})

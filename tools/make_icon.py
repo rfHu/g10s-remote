@@ -14,7 +14,8 @@ OUT_ICO = os.path.join(ROOT, "app.ico")
 OUT_WHEEL_ICO = os.path.join(ROOT, "app-wheel.ico")
 OUT_DIALOG_ICO = os.path.join(ROOT, "app-dialog.ico")
 OUT_WATCH_ICO = os.path.join(ROOT, "app-watch.ico")
-OUT_CUSTOM_ICO = os.path.join(ROOT, "app-custom.ico")
+OUT_CUSTOM1_ICO = os.path.join(ROOT, "app-custom-1.ico")
+OUT_CUSTOM2_ICO = os.path.join(ROOT, "app-custom-2.ico")
 OUT_PNG = os.path.join(ROOT, "app-preview.png")
 SIZES = [16, 32, 48, 64, 256]
 SS = 4                      # 超采样倍数
@@ -121,41 +122,77 @@ def person_alpha(x, y):
     return False
 
 
-def render(size, bg=BG, glyph=mic_alpha):
-    """返回 RGBA 字节（size*size*4）。"""
+BADGE_BG = (0xFF, 0xFF, 0xFF)   # 徽标底：白圆
+BADGE_FG = (0x4C, 0x21, 0xA8)   # 徽标数字：深紫，白底上够清楚
+BADGE_RING = BG_CUSTOM          # 徽标描边：和底色同紫，压在人形白肩上也能分清边界
+
+
+def make_badge(n):
+    """右下角白圆 + 数字 1/2，用来区分两个自定义页。
+
+    返回 0=不画、1=白底、2=数字笔画、3=紫色描边环。白圆一半会压在白色
+    人形肩膀上，不描边就糊成一片，只剩个孤立数字。
+    托盘图标只有 32px，数字笔画给得比常规字体粗，缩到 16px 也还看得出。
+    """
+    def badge(x, y):
+        d = math.hypot(x - 0.735, y - 0.735)
+        if d > 0.240:
+            return 0
+        if d >= 0.200:
+            return 3
+        if n == 1:
+            hit = (dist_to_seg(x, y, 0.735, 0.652, 0.735, 0.822) <= 0.040
+                   or dist_to_seg(x, y, 0.682, 0.704, 0.735, 0.652) <= 0.040
+                   or dist_to_seg(x, y, 0.682, 0.822, 0.792, 0.822) <= 0.040)
+        else:
+            hit = (dist_to_seg(x, y, 0.676, 0.704, 0.696, 0.660) <= 0.040
+                   or dist_to_seg(x, y, 0.696, 0.660, 0.780, 0.660) <= 0.040
+                   or dist_to_seg(x, y, 0.780, 0.660, 0.798, 0.702) <= 0.040
+                   or dist_to_seg(x, y, 0.798, 0.702, 0.676, 0.824) <= 0.040
+                   or dist_to_seg(x, y, 0.676, 0.824, 0.802, 0.824) <= 0.040)
+        return 2 if hit else 1
+    return badge
+
+
+def render(size, bg=BG, glyph=mic_alpha, badge=None):
+    """返回 RGBA 字节（size*size*4）。
+
+    每个子采样点先取底色，再被前景（glyph）覆盖，最后被徽标层覆盖 ——
+    三层叠加按命中数加权平均，边缘才不会有锯齿。
+    """
     px = bytearray(size * size * 4)
     inv = 1.0 / (size * SS)
     for yy in range(size):
         for xx in range(size):
-            bg_hits = fg_hits = 0
+            bg_hits = 0
+            rsum = gsum = bsum = 0
             for sy in range(SS):
                 for sx in range(SS):
                     nx = (xx * SS + sx + 0.5) * inv
                     ny = (yy * SS + sy + 0.5) * inv
-                    if in_round_rect(nx, ny, 0.02, 0.02, 0.98, 0.98, 0.22):
-                        bg_hits += 1
-                        if glyph(nx, ny):
-                            fg_hits += 1
-            total = SS * SS
-            a_bg = bg_hits / total
-            a_fg = fg_hits / total
-            if a_bg <= 0 and a_fg <= 0:
+                    if not in_round_rect(nx, ny, 0.02, 0.02, 0.98, 0.98, 0.22):
+                        continue
+                    bg_hits += 1
+                    color = FG if glyph(nx, ny) else bg
+                    if badge:
+                        bv = badge(nx, ny)
+                        if bv == 1:
+                            color = BADGE_BG
+                        elif bv == 2:
+                            color = BADGE_FG
+                        elif bv == 3:
+                            color = BADGE_RING
+                    rsum += color[0]
+                    gsum += color[1]
+                    bsum += color[2]
+            if not bg_hits:
                 continue
-            # 前景覆盖在背景上
-            a = a_bg
-            if a_fg > 0:
-                fg_w = a_fg / a_bg if a_bg else 0
-                fg_w = min(1.0, fg_w)
-                r = bg[0] * (1 - fg_w) + FG[0] * fg_w
-                g = bg[1] * (1 - fg_w) + FG[1] * fg_w
-                b = bg[2] * (1 - fg_w) + FG[2] * fg_w
-            else:
-                r, g, b = bg
+            total = SS * SS
             i = (yy * size + xx) * 4
-            px[i] = int(r)
-            px[i + 1] = int(g)
-            px[i + 2] = int(b)
-            px[i + 3] = int(a * 255)
+            px[i] = int(rsum / bg_hits)
+            px[i + 1] = int(gsum / bg_hits)
+            px[i + 2] = int(bsum / bg_hits)
+            px[i + 3] = int(bg_hits / total * 255)
     return bytes(px)
 
 
@@ -192,10 +229,10 @@ def write_ico(path, images):
         f.write(header + entries + payload)
 
 
-def build(path, bg, glyph, preview=None):
+def build(path, bg, glyph, preview=None, badge=None):
     images = []
     for size in SIZES:
-        rgba = render(size, bg, glyph)
+        rgba = render(size, bg, glyph, badge)
         data = png_bytes(size, rgba)
         images.append((size, data))
         if size == 256 and preview:
@@ -213,9 +250,12 @@ def main():
     build(OUT_DIALOG_ICO, BG_DIALOG, bubbles_alpha, OUT_PNG.replace("preview", "preview-dialog"))
     print("观看模式图标（眼睛，蓝）")
     build(OUT_WATCH_ICO, BG_WATCH, eye_alpha, OUT_PNG.replace("preview", "preview-watch"))
-    print("自定义模式图标（半身人形，紫）")
-    build(OUT_CUSTOM_ICO, BG_CUSTOM, person_alpha,
-          OUT_PNG.replace("preview", "preview-custom"))
+    print("自定义页 1 图标（半身人形 + 1，紫）")
+    build(OUT_CUSTOM1_ICO, BG_CUSTOM, person_alpha,
+          OUT_PNG.replace("preview", "preview-custom1"), make_badge(1))
+    print("自定义页 2 图标（半身人形 + 2，紫）")
+    build(OUT_CUSTOM2_ICO, BG_CUSTOM, person_alpha,
+          OUT_PNG.replace("preview", "preview-custom2"), make_badge(2))
     print("旧滚轮图标（上下箭头，橙）—— 已不用，保留生成")
     build(OUT_WHEEL_ICO, BG_WHEEL, arrows_alpha, OUT_PNG.replace("preview", "preview-wheel"))
     return 0
