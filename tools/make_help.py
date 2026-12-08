@@ -484,6 +484,10 @@ TPL = """<!DOCTYPE html>
   .note:focus, .combo:focus { outline:none; border-color:#7C3AED; }
   .custom-status { max-width:860px; margin:12px auto 0; min-height:20px;
                    color:#7C3AED; font-size:12.5px; }
+  .status-link { color:#5B21B6; font-weight:600; text-decoration:underline;
+                 cursor:pointer; }
+  .status-link:hover { color:#4C1D95; }
+  .status-sep { margin:0 6px; opacity:.45; }
   .custom-empty { max-width:860px; margin:12px auto 0; color:var(--faint); font-size:12.5px; }
 
   /* ---- 自定义页的页名与图标 ---- */
@@ -1079,6 +1083,29 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
     el.textContent = msg || '';
     el.style.color = bad ? '#B42318' : '#7C3AED';
   }
+  // 状态条后面挂一个可点的动作（目前只有导入后的「撤销」）。
+  // 任何其它编辑都会走 cstatus()，把整条替换掉，撤销入口自然消失 ——
+  // 这样撤销不会把导入之后的编辑一起回退。
+  function cstatusLink(i, msg, linkText, onLink) {
+    var el = document.getElementById('status' + (i + 1));
+    if (!el) return;
+    el.textContent = '';
+    el.style.color = '#7C3AED';
+    if (msg) el.appendChild(document.createTextNode(msg + ' '));
+    var sep = document.createElement('span');
+    sep.className = 'status-sep';
+    sep.textContent = '·';
+    el.appendChild(sep);
+    var a = document.createElement('a');
+    a.href = '#';
+    a.className = 'status-link';
+    a.textContent = linkText;
+    a.addEventListener('click', function (e) {
+      e.preventDefault();
+      onLink();
+    });
+    el.appendChild(a);
+  }
   var customReady = !!window.G10S_TOKEN &&
                     window.G10S_TOKEN.indexOf('{{') !== 0;
   // 说明页唯一性 + 退出联动：每 1.5 秒向本机服务报一次到；连续两次收不到回应
@@ -1158,6 +1185,9 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
         iconReset: document.getElementById('pageIconReset' + n),
         iconFile: document.getElementById('pageIconFile' + n),
         reset: document.getElementById('resetPage' + n),
+        schemeExp: document.getElementById('exportScheme' + n),
+        schemeImp: document.getElementById('importScheme' + n),
+        schemeFile: document.getElementById('schemeFile' + n),
         jump: document.querySelector('.mode-jump[data-mode="custom' + n + '"]')
       });
     }
@@ -1566,6 +1596,181 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
     });
   }
 
+  // ---------------- 方案导出 / 导入 ----------------
+  // 文件里不写页码：在哪一页点导入就进哪一页，所以两个自定义页的方案可以互换。
+  function actSig(a) {
+    return [a.kind, JSON.stringify(a.mods || []), a.vk || '', a.delta || '',
+            a.button || ''].join('|');
+  }
+  function bindingSig(b) {
+    return (b.actions || []).map(actSig).sort().join(' , ');
+  }
+  // 注意：模板是普通 Python 字符串，JS 里不能写反斜杠转义（会被 Python 先吃掉），
+  // 所以控制字符过滤和换行都用 charCode 拼，别改成正则。
+  var LF = String.fromCharCode(10);
+  function cleanSchemeName(raw) {
+    var s = String(raw == null ? '' : raw), out = '';
+    for (var q = 0; q < s.length; q++) {
+      var c = s.charCodeAt(q);
+      if (c >= 32 && c !== 127) out += s.charAt(q);
+    }
+    return out.trim().slice(0, 8);
+  }
+  // 服务端撞名会自动加后缀；这里先算一遍，好在确认框里把「导入后会叫什么」说清楚
+  function previewName(raw, i) {
+    var name = cleanSchemeName(raw) || '导入的方案';
+    var other = pageNames[1 - i] || '';
+    if (name !== other) return name;
+    for (var k = 2; k < 10; k++) {
+      var cand = name.slice(0, 8 - String(k).length) + String(k);
+      if (cand !== other) return cand;
+    }
+    return name;
+  }
+
+  function schemeConfirmText(i, doc) {
+    var page = (fullCfg && fullCfg.pages && fullCfg.pages[i]) || {};
+    var oldB = page.bindings || {};
+    var newB = doc.bindings || {};
+    var added = 0, changed = 0, same = 0, removed = 0;
+    Object.keys(newB).forEach(function (k) {
+      if (!oldB[k]) { added++; return; }
+      if (bindingSig(oldB[k]) === bindingSig(newB[k])) same++; else changed++;
+    });
+    Object.keys(oldB).forEach(function (k) { if (!newB[k]) removed++; });
+    var oldN = Object.keys(oldB).length, newN = Object.keys(newB).length;
+    var rawName = cleanSchemeName(doc.name);
+    var name = previewName(rawName, i);
+    var lines = ['将用「' + name + '」覆盖「' + pageNames[i] + '」现有的 ' + oldN + ' 条设置。'];
+    if (!newN) {
+      lines.push('按键：将清空本页全部 ' + oldN + ' 条设置');
+    } else {
+      var bits = [];
+      if (added) bits.push('新增 ' + added);
+      if (changed) bits.push('修改 ' + changed);
+      if (same) bits.push('不变 ' + same);
+      if (removed) bits.push('清空 ' + removed);
+      lines.push('按键：' + oldN + ' 条 → ' + newN + ' 条' +
+                 (bits.length ? '（' + bits.join('、') + '）' : ''));
+    }
+    var hasIcon = !!(doc.icon && doc.icon.data);
+    lines.push('图标：' + (hasIcon ? (page.icon ? '替换为方案内的图标' : '将设置为方案内的图标')
+                                 : (page.icon ? '将恢复为默认图标' : '保持不变（仍是默认图标）')));
+    if (name !== pageNames[i]) lines.push('页名：' + pageNames[i] + ' → ' + name);
+    if (rawName && rawName === (pageNames[1 - i] || '')) {
+      lines.push('⚠ 与「' + pageNames[1 - i] + '」重名，导入后自动改为「' + name + '」');
+    }
+    lines.push('');
+    lines.push('原设置会备份到 config.bak.json，导入后还能点「撤销」还原。继续？');
+    return lines.join(LF);
+  }
+
+  // 把服务端回来的配置铺到页面上：卡片、图标缩略图、页名、导航、连线一起刷新
+  function applyConfigToPage(i, cfg) {
+    fullCfg = cfg;
+    var page = (cfg && cfg.pages && cfg.pages[i]) || {};
+    pageEls[i].toggle.checked = !!page.enabled;
+    makeCards(i, cfg);
+    refreshIconThumb(i);
+    applyNames(cfg);
+    var sec = document.getElementById('p' + (i + 4));
+    if (sec && sec.classList.contains('on')) refresh();   // 只有当前页可见时才排线
+  }
+
+  function cancelCaptureIfAny() {
+    if (!cpoll) return;
+    clearInterval(cpoll);
+    cpoll = null;
+    capturePage = -1;
+    api('/api/capture/cancel', 'POST', {}).catch(function () {});
+  }
+
+  function doImport(i, file) {
+    file.text().then(function (txt) {
+      var doc = null;
+      try { doc = JSON.parse(txt); } catch (e) { doc = null; }
+      if (!doc || doc.format !== 'g10s-scheme') {
+        throw new Error('这不是 G10S 方案文件，当前设置未改动');
+      }
+      if (Number(doc.format_version || 1) > 1) {
+        throw new Error('这个方案来自更新的版本，请先升级程序');
+      }
+      if (!window.confirm(schemeConfirmText(i, doc))) {
+        cstatus(i, '已取消，设置未改动');
+        return null;
+      }
+      // 导入会重建卡片，正在捕获的那张卡会消失，先把捕获收掉
+      cancelCaptureIfAny();
+      return fetch('/api/scheme/import?page=' + pageNo(i), {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {'X-G10S-Token': window.G10S_TOKEN || '',
+                  'Content-Type': 'application/json'},
+        body: file
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+          return j;
+        });
+      }).then(function (j) {
+        applyConfigToPage(i, j.config);
+        var s = j.summary || {};
+        var msg = '已导入「' + (s.name || '') + '」：' + (s.count || 0) + ' 条设置';
+        if (s.note) msg += '（' + s.note + '）';
+        if (!pageEls[i].toggle.checked) msg += '。本页开关仍是关闭，要生效请打开开关';
+        cstatusLink(i, msg, '撤销此次导入', function () { undoImport(i); });
+      });
+    }).catch(function (e) {
+      cstatus(i, e.message || String(e), true);
+    });
+  }
+
+  function undoImport(i) {
+    api('/api/scheme/undo?page=' + pageNo(i), 'POST', {}).then(function (j) {
+      applyConfigToPage(i, j.config);
+      cstatus(i, '已撤销，恢复为导入前的设置');
+    }).catch(function (e) {
+      cstatus(i, '撤销失败：' + e.message, true);
+    });
+  }
+
+  function exportScheme(i) {
+    api('/api/scheme/export?page=' + pageNo(i)).then(function (j) {
+      var blob = new Blob([JSON.stringify(j.scheme, null, 2)],
+                          {type: 'application/json;charset=utf-8'});
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = j.filename || 'G10S 方案.g10s.json';
+      document.body.appendChild(a);
+      a.click();
+      // 别立刻 revoke：有的浏览器在下载真正开始前就把 blob 收走，文件会变成 0 字节
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+      setTimeout(function () { a.remove(); }, 0);
+      var n = Object.keys((j.scheme && j.scheme.bindings) || {}).length;
+      cstatus(i, n ? ('已导出「' + j.scheme.name + '」：' + n + ' 条设置，见浏览器下载')
+                   : '已导出，但这页还没有任何设置（空方案）');
+    }).catch(function (e) {
+      cstatus(i, '导出失败：' + e.message, true);
+    });
+  }
+
+  function initPageScheme(i) {
+    var els = pageEls[i];
+    els.schemeExp.addEventListener('click', function () { exportScheme(i); });
+    els.schemeImp.addEventListener('click', function () { els.schemeFile.click(); });
+    els.schemeFile.addEventListener('change', function () {
+      var f = els.schemeFile.files && els.schemeFile.files[0];
+      els.schemeFile.value = '';      // 清掉，同一个文件改完再选一次也能触发 change
+      if (!f) return;
+      if (f.size > 8 * 1024 * 1024) {
+        cstatus(i, '方案文件过大（上限 8 MB）', true);
+        return;
+      }
+      doImport(i, f);
+    });
+  }
+
   function resetPage(i) {
     customCardEls(i).forEach(function (card) {
       var b = card.querySelector('.combo');
@@ -1606,6 +1811,7 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
           autoSave(idx, '开关已自动保存');
         });
         initPageIcon(idx);
+        initPageScheme(idx);
       })(i);
     }
     api('/api/config').then(function (r) {
@@ -1647,6 +1853,9 @@ CUSTOM_SECTION_TPL = """  <section id="p%(sec)d">
       <button type="button" class="mode-jump" data-mode="custom%(n)d">切换至自定义 %(n)d</button>
       <label class="switch"><input type="checkbox" id="enabled%(n)d"><span class="slider"></span></label>
       <span class="switch-label">允许静音键 / 托盘左键切到本页</span>
+      <button type="button" id="exportScheme%(n)d" title="把本页的按键、备注、名字和图标存成一个文件">导出方案</button>
+      <button type="button" id="importScheme%(n)d" title="从方案文件恢复本页（会覆盖现有设置，可撤销）">导入方案</button>
+      <input type="file" accept=".json,.g10s,application/json" hidden id="schemeFile%(n)d">
       <button id="resetPage%(n)d" type="button">清空全部</button>
     </div>
     <div class="page-bar">

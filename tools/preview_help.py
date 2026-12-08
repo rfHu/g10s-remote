@@ -19,7 +19,7 @@ SAMPLE = {
     "schema": 2,
     "pages": [
         {"name": "躺床追剧", "enabled": True, "icon": "", "bindings": {
-            "vk:0x22": {"actions": [{"kind": "chord", "mods": [17], "vk": 0xBB}]},
+            "vk:0x22": {"actions": [{"kind": "key", "mods": [17], "vk": 0xBB}]},
             "consumer:0xCF": {"actions": [{"kind": "voice", "mods": [17], "vk": 0x5B}]},
             "vk:0x21": {"actions": [{"kind": "key", "mods": [], "vk": 0x0D}]},
         }},

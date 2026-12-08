@@ -3,12 +3,17 @@
 只被 bridge.py 使用。配置放在 %APPDATA%\\G10S-Remote\\config.json，
 升级 exe 后不丢；说明页由本机 127.0.0.1 的随机端口提供，同源调用这些接口。
 """
+import base64
 import ctypes
+import hashlib
 import json
 import os
 import secrets
+import struct
+import tempfile
 import threading
 import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -300,6 +305,360 @@ def save_page_icon(i, data):
     with open(icon_path(name), "wb") as f:
         f.write(data)
     return name
+
+
+# ---------------- 方案导出 / 导入 ----------------
+# 导出的文件里**不写页码**：导入端只认内容，在哪页点导入就进哪页，
+# 所以「自定义 1 导出的方案」可以直接导入自定义 2，反之亦然。
+SCHEME_FORMAT = "g10s-scheme"
+SCHEME_VERSION = 1
+SCHEME_MAX_BYTES = 8 * 1024 * 1024       # 导入接口单独放宽（其他 JSON 仍是 1 MB）
+SCHEME_EMBED_RAW_MAX = 512 * 1024        # 小 PNG 原样带走；更大的缩成 256 再内嵌
+SCHEME_ICON_SIDE = 256
+SCHEME_ICON_BUDGET = 800 * 1024          # 导出文件的图标预算，超了就不带图标
+BACKUP_PATH = os.path.join(CONFIG_DIR, "config.bak.json")
+BAD_FILENAME_CHARS = '\\/:*?"<>|'
+
+
+class SchemeError(ValueError):
+    """文案直接展示给用户，不做二次包装。"""
+
+
+def app_version():
+    """VERSION 文件在 exe 里是打包进来的（--add-data VERSION），读不到就算了。"""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION"),
+                  encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+class _GdiplusStartupInput(ctypes.Structure):
+    _fields_ = [("GdiplusVersion", ctypes.c_uint32),
+                ("DebugEventCallback", ctypes.c_void_p),
+                ("SuppressBackgroundThread", ctypes.c_int),
+                ("SuppressExternalCodecs", ctypes.c_int)]
+
+
+_gdiplus_lib = None
+_gdiplus_token = None
+
+
+def _gdiplus():
+    """系统自带的 gdiplus.dll，把任意图片缩放编码成 PNG。
+
+    拿不到 / 初始化失败就返回 None —— 导出退化成「不带图标」，不能整份失败。
+    这里自己声明一遍原型，不去动 bridge.py 里托盘用的那套（改了要重验托盘）。
+    """
+    global _gdiplus_lib, _gdiplus_token
+    if _gdiplus_lib is not None:
+        return _gdiplus_lib or None
+    try:
+        lib = ctypes.WinDLL("gdiplus")
+    except OSError:
+        _gdiplus_lib = False
+        return None
+    P = ctypes.POINTER
+    lib.GdipCreateBitmapFromFile.argtypes = (ctypes.c_wchar_p, P(ctypes.c_void_p))
+    lib.GdipGetImageWidth.argtypes = (ctypes.c_void_p, P(ctypes.c_uint))
+    lib.GdipGetImageHeight.argtypes = (ctypes.c_void_p, P(ctypes.c_uint))
+    lib.GdipCreateBitmapFromScan0.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                              ctypes.c_int, ctypes.c_void_p,
+                                              P(ctypes.c_void_p))
+    lib.GdipGetImageGraphicsContext.argtypes = (ctypes.c_void_p, P(ctypes.c_void_p))
+    lib.GdipGraphicsClear.argtypes = (ctypes.c_void_p, ctypes.c_uint)
+    lib.GdipSetInterpolationMode.argtypes = (ctypes.c_void_p, ctypes.c_int)
+    lib.GdipSetPixelOffsetMode.argtypes = (ctypes.c_void_p, ctypes.c_int)
+    lib.GdipDrawImageRectRectI.argtypes = (ctypes.c_void_p, ctypes.c_void_p,
+                                           ctypes.c_int, ctypes.c_int,
+                                           ctypes.c_int, ctypes.c_int,
+                                           ctypes.c_int, ctypes.c_int,
+                                           ctypes.c_int, ctypes.c_int,
+                                           ctypes.c_int, ctypes.c_void_p,
+                                           ctypes.c_void_p, ctypes.c_void_p)
+    lib.GdipSaveImageToFile.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p,
+                                        ctypes.c_void_p, ctypes.c_void_p)
+    lib.GdipDeleteGraphics.argtypes = (ctypes.c_void_p,)
+    # GDI+ 没有 GdipDeleteBitmap：Bitmap 也是 Image，统一 GdipDisposeImage
+    lib.GdipDisposeImage.argtypes = (ctypes.c_void_p,)
+    token = ctypes.c_void_p()
+    si = _GdiplusStartupInput(1, None, 0, 0)
+    if lib.GdiplusStartup(ctypes.byref(token), ctypes.byref(si), None) != 0:
+        _gdiplus_lib = False
+        return None
+    _gdiplus_token = token
+    _gdiplus_lib = lib
+    return lib
+
+
+# PNG 编码器 CLSID，固定值 {557CF406-1A04-11D3-9A73-0000F81EF32E}。
+# 不去枚举 GdipGetImageEncoders：省一段数组解析，也少一处出错的地方。
+_PNG_CLSID = (ctypes.c_ubyte * 16)(0x06, 0xF4, 0x7C, 0x55, 0x04, 0x1A, 0xD3, 0x11,
+                                   0x9A, 0x73, 0x00, 0x00, 0xF8, 0x1E, 0xF3, 0x2E)
+
+
+def png_size(data):
+    """从 PNG 头读宽高（不解码）。不是 PNG 返回 None。"""
+    if not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data) < 24:
+        return None
+    try:
+        return struct.unpack(">II", data[16:24])
+    except struct.error:
+        return None
+
+
+def _scale_icon_png(data):
+    """任意图片字节 -> 正方形 PNG 字节（长边不超过 256）；失败返回 None。
+
+    非正方形补透明边居中，不裁切：用户上传的图可能是一张宽图，裁掉两边会缺内容。
+    """
+    lib = _gdiplus()
+    if not lib:
+        return None
+    src = dst = gfx = None
+    tmp_in = tmp_out = None
+    try:
+        fd, tmp_in = tempfile.mkstemp(suffix=".g10simg")
+        os.close(fd)
+        with open(tmp_in, "wb") as f:
+            f.write(data)
+        bmp = ctypes.c_void_p()
+        if lib.GdipCreateBitmapFromFile(tmp_in, ctypes.byref(bmp)) != 0 or not bmp:
+            return None
+        src = bmp
+        w, h = ctypes.c_uint(), ctypes.c_uint()
+        if (lib.GdipGetImageWidth(src, ctypes.byref(w)) != 0
+                or lib.GdipGetImageHeight(src, ctypes.byref(h)) != 0):
+            return None
+        w, h = int(w.value), int(h.value)
+        if w <= 0 or h <= 0:
+            return None
+        factor = min(1.0, SCHEME_ICON_SIDE / float(max(w, h)))
+        dw, dh = max(1, int(round(w * factor))), max(1, int(round(h * factor)))
+        side = max(dw, dh)
+        target = ctypes.c_void_p()
+        # 32bppARGB + 先清成全透明，PNG 的 alpha 才不会变黑
+        if (lib.GdipCreateBitmapFromScan0(side, side, 0, 0x0026200A, None,
+                                          ctypes.byref(target)) != 0 or not target):
+            return None
+        dst = target
+        g = ctypes.c_void_p()
+        if lib.GdipGetImageGraphicsContext(dst, ctypes.byref(g)) != 0 or not g:
+            return None
+        gfx = g
+        lib.GdipGraphicsClear(gfx, 0x00000000)
+        lib.GdipSetInterpolationMode(gfx, 6)    # HighQualityBicubic：枚举到 6 为止
+        lib.GdipSetPixelOffsetMode(gfx, 2)      # HighQuality
+        if lib.GdipDrawImageRectRectI(gfx, src, (side - dw) // 2, (side - dh) // 2,
+                                      dw, dh, 0, 0, w, h, 2, None, None, None) != 0:
+            return None
+        fd, tmp_out = tempfile.mkstemp(suffix=".g10spng")
+        os.close(fd)
+        if lib.GdipSaveImageToFile(dst, tmp_out,
+                                   ctypes.cast(_PNG_CLSID, ctypes.c_void_p), None) != 0:
+            return None
+        with open(tmp_out, "rb") as f:
+            out = f.read()
+        return out or None
+    except (OSError, ValueError):
+        return None
+    finally:
+        if gfx:
+            lib.GdipDeleteGraphics(gfx)
+        if dst:
+            lib.GdipDisposeImage(dst)
+        if src:
+            lib.GdipDisposeImage(src)
+        for path in (tmp_in, tmp_out):
+            if path:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+
+
+def icon_embed(cfg, i):
+    """把某页的图标做成文件里那段 icon 对象；没有图标 / 处理失败返回 None。"""
+    name = page_entry(cfg, i).get("icon") or ""
+    if not name:
+        return None
+    try:
+        with open(icon_path(name), "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    if not detect_image(data):
+        return None
+    # PNG 且不太大就原样带走：不失真、也省掉一次重编码
+    if data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) <= SCHEME_EMBED_RAW_MAX:
+        packed = data
+    else:
+        packed = _scale_icon_png(data)
+    if not packed or len(packed) > SCHEME_ICON_BUDGET:
+        return None
+    size = png_size(packed) or (0, 0)
+    return {"mime": "image/png",
+            "width": size[0], "height": size[1],
+            "size": len(packed),
+            "sha256": hashlib.sha256(packed).hexdigest(),
+            "data": base64.b64encode(packed).decode("ascii")}
+
+
+def _scheme_action(action):
+    """剥掉派生字段：label 由 actions 现算，mods/vk 是旧版兼容用的冗余。"""
+    kind = action.get("kind")
+    mods = list(action.get("mods") or [])
+    if kind in ("key", "voice"):
+        return {"kind": kind, "mods": mods, "vk": int(action.get("vk", 0))}
+    if kind == "wheel":
+        return {"kind": "wheel", "mods": mods,
+                "delta": 120 if int(action.get("delta", 0)) > 0 else -120}
+    if kind == "button":
+        return {"kind": "button", "mods": mods, "button": action.get("button")}
+    return None
+
+
+def export_scheme(cfg, i):
+    bindings = {}
+    for src_id, entry in (page_entry(cfg, i).get("bindings") or {}).items():
+        actions = [a for a in (_scheme_action(x) for x in (entry.get("actions") or [])) if a]
+        if not actions:
+            continue
+        bindings[src_id] = {"actions": actions,
+                            "note": str(entry.get("note") or "")[:80]}
+    return {"format": SCHEME_FORMAT,
+            "format_version": SCHEME_VERSION,
+            "app_version": app_version(),
+            "exported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "name": page_name(cfg, i),
+            "icon": icon_embed(cfg, i),
+            "bindings": bindings}
+
+
+def scheme_filename(name):
+    safe = "".join("_" if (ch in BAD_FILENAME_CHARS or not ch.isprintable()) else ch
+                   for ch in (name or ""))
+    safe = safe.strip().strip(".")[:40] or "G10S 方案"
+    return safe + ".g10s.json"
+
+
+def _unique_name(cfg, i, name):
+    """与另一页撞名时自动加后缀，8 字以内（白板模式 → 白板模式2 → 白板模式3）。"""
+    other = page_name(cfg, 1 - i)
+    if name != other:
+        return name
+    for n in range(2, 10):
+        suffix = str(n)
+        cand = name[:NAME_MAX - len(suffix)] + suffix
+        if cand != other:
+            return cand
+    return name[:NAME_MAX - 1] + "2"
+
+
+def _decode_scheme_icon(icon):
+    """返回 (字节 | None, 提示文案 | None)。坏图标只丢图标，不整份作废。"""
+    if icon is None:
+        return None, None
+    if not isinstance(icon, dict):
+        return None, "方案里的图标无法识别，已改用默认图标"
+    try:
+        data = base64.b64decode(str(icon.get("data") or ""), validate=False)
+    except (ValueError, TypeError):
+        return None, "方案里的图标无法识别，已改用默认图标"
+    if not data:
+        return None, "方案里的图标是空的，已改用默认图标"
+    if len(data) > ICON_MAX_BYTES:
+        raise SchemeError("方案里的图标超过 2 MB")
+    want = str(icon.get("sha256") or "").lower()
+    if want and hashlib.sha256(data).hexdigest() != want:
+        return None, "图标校验不通过，已改用默认图标"
+    if detect_image(data) is None:
+        return None, "方案里的图标无法识别，已改用默认图标"
+    return data, None
+
+
+def backup_config():
+    """覆盖前把 config.json 复制成 config.bak.json（只留最近一份）。"""
+    try:
+        with open(CONFIG_PATH, "rb") as src:
+            data = src.read()
+        with open(BACKUP_PATH, "wb") as dst:
+            dst.write(data)
+        return True
+    except OSError:
+        return False
+
+
+def import_scheme(cfg, i, raw):
+    """把方案文件写进第 i 页。返回 (新配置, 摘要)；失败抛 SchemeError，磁盘不动。"""
+    if not isinstance(raw, (bytes, bytearray)) or not raw:
+        raise SchemeError("文件是空的")
+    if len(raw) > SCHEME_MAX_BYTES:
+        raise SchemeError("方案文件过大（上限 8 MB）")
+    try:
+        doc = json.loads(bytes(raw).decode("utf-8-sig"))
+    except (ValueError, UnicodeDecodeError):
+        raise SchemeError("不是本程序的方案文件")
+    if not isinstance(doc, dict) or doc.get("format") != SCHEME_FORMAT:
+        raise SchemeError("不是本程序的方案文件")
+    try:
+        ver = int(doc.get("format_version", SCHEME_VERSION))
+    except (TypeError, ValueError):
+        ver = SCHEME_VERSION
+    if ver > SCHEME_VERSION:
+        raise SchemeError("这个方案来自更新的版本，请先升级程序")
+
+    name = _unique_name(cfg, i, clean_page_name(doc.get("name")) or "导入的方案")
+    bindings = _normalize_bindings(doc.get("bindings"))
+    icon_bytes, icon_note = _decode_scheme_icon(doc.get("icon"))
+
+    # 写入是原子的：先在内存里拼好，图标先落盘，最后 save_config 一次写。
+    backup_config()
+    page = {"name": name, "enabled": page_enabled(cfg, i), "icon": "", "bindings": bindings}
+    if icon_bytes:
+        try:
+            page["icon"] = save_page_icon(i, icon_bytes)
+        except ValueError as e:
+            raise SchemeError("图标写入失败：%s" % (e,))
+    else:
+        remove_page_icon_files(i)
+    fresh = json.loads(json.dumps(cfg))
+    fresh["pages"][i] = page
+    fresh = save_config(fresh)
+    return fresh, {"name": name, "count": len(bindings),
+                   "icon": bool(page["icon"]), "note": icon_note}
+
+
+def snapshot_page(cfg, i):
+    """导入前的快照，供「撤销」。图标字节也带上，撤销才能原样换回来。"""
+    entry = json.loads(json.dumps(page_entry(cfg, i)))
+    name = entry.get("icon") or ""
+    data = None
+    if name:
+        try:
+            with open(icon_path(name), "rb") as f:
+                data = f.read()
+        except OSError:
+            data = None
+    return {"entry": entry, "icon": data}
+
+
+def restore_page(cfg, i, snap):
+    entry = json.loads(json.dumps(snap.get("entry") or default_page(i)))
+    data = snap.get("icon")
+    if data:
+        try:
+            entry["icon"] = save_page_icon(i, data)
+        except ValueError:
+            entry["icon"] = ""
+            remove_page_icon_files(i)
+    else:
+        entry["icon"] = ""
+        remove_page_icon_files(i)
+    fresh = json.loads(json.dumps(cfg))
+    fresh["pages"][i] = entry
+    return save_config(fresh)
 
 
 def _migrate_win_combo(action):
@@ -616,6 +975,8 @@ class ControlServer:
         # 重复标签（0.0.6 测试时每次重启说明页都多一个）。
         self.seen_path = os.path.join(CONFIG_DIR, "help.seen")
         self._seen_stamp = 0.0
+        # 导入前的快照（每页只留最近一次），撤销用；只放内存，退出即失效。
+        self._undo = {}
         self.port_note = ""
         try:
             self.httpd = ThreadingHTTPServer(("127.0.0.1", port), self._handler())
@@ -705,14 +1066,38 @@ class ControlServer:
                 q = parse_qs(urlsplit(self.path).query)
                 return (q.get("t") or [""])[0] == owner.token
 
-            def _body(self):
+            def _body(self, limit=1024 * 1024):
                 try:
                     n = int(self.headers.get("Content-Length") or 0)
-                    if n <= 0 or n > 1024 * 1024:
+                    if n <= 0 or n > limit:
                         return {}
                     return json.loads(self.rfile.read(n).decode("utf-8"))
                 except (ValueError, UnicodeDecodeError):
                     return {}
+
+            def _raw_body(self, limit):
+                """原始字节 body。超限返回 None，并且必须把 body 读掉。
+
+                keep-alive 下不读会从上一个请求残留的 body 开始解析，下一个请求
+                就整个错位（上传图标那里踩过这个坑，照抄那边的做法）。
+                """
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    return b""
+                if n <= 0:
+                    return b""
+                if n > limit:
+                    left = min(n, 32 * 1024 * 1024)
+                    while left > 0:
+                        chunk = self.rfile.read(min(65536, left))
+                        if not chunk:
+                            break
+                        left -= len(chunk)
+                    if n > 32 * 1024 * 1024:
+                        self.close_connection = True   # 太大的直接断开，别在这里耗着
+                    return None
+                return self.rfile.read(n)
 
             def _page_arg(self, payload=None):
                 """页码：接口里一律 1 起算（和前端一致），内部转成 0 起算。"""
@@ -831,6 +1216,26 @@ class ControlServer:
                                          "application/octet-stream")
                     self._send(200, data, mime)
                     return
+                if path == "/api/scheme/export":
+                    # 只读不写盘：导出一份当前页的方案文件给前端下载
+                    if not self._authorized():
+                        self._json(403, {"error": "forbidden"})
+                        return
+                    i = self._page_arg()
+                    if i is None:
+                        self._json(400, {"ok": False, "error": "页码无效"})
+                        return
+                    cfg = load_config()
+                    try:
+                        scheme = export_scheme(cfg, i)
+                    except Exception as e:      # 导出失败不该拖垮服务
+                        self._json(500, {"ok": False, "error": "导出失败：%s" % (e,)})
+                        return
+                    owner.on_event("导出方案「%s」：%d 个按键"
+                                   % (page_name(cfg, i), len(scheme["bindings"])))
+                    self._json(200, {"ok": True, "scheme": scheme,
+                                     "filename": scheme_filename(page_name(cfg, i))})
+                    return
                 if path == "/api/capture/result":
                     if not self._authorized():
                         self._json(403, {"error": "forbidden"})
@@ -847,6 +1252,30 @@ class ControlServer:
                 if path == "/api/icon":
                     # body 是图片原始字节，不能按 JSON 读
                     self._upload_icon()
+                    return
+                if path == "/api/scheme/import":
+                    # body 就是方案文件本身（可能是 8 MB），不是 JSON 包一层
+                    i = self._page_arg()
+                    if i is None:
+                        self._json(400, {"ok": False, "error": "页码无效"})
+                        return
+                    raw = self._raw_body(SCHEME_MAX_BYTES)
+                    if raw is None:
+                        self._json(413, {"ok": False, "error": "方案文件过大（上限 8 MB）"})
+                        return
+                    cfg = load_config()
+                    snap = snapshot_page(cfg, i)
+                    try:
+                        cfg, summary = import_scheme(cfg, i, raw)
+                    except SchemeError as e:
+                        self._json(400, {"ok": False, "error": str(e)})
+                        return
+                    owner._undo[i] = snap
+                    if owner.on_config_saved:
+                        owner.on_config_saved(cfg)
+                    owner.on_event("导入方案「%s」到页 %d：%d 个按键"
+                                   % (summary["name"], i + 1, summary["count"]))
+                    self._json(200, {"ok": True, "config": cfg, "summary": summary})
                     return
                 payload = self._body()
                 if path == "/api/config":
@@ -883,6 +1312,20 @@ class ControlServer:
                     if owner.on_config_saved:
                         owner.on_config_saved(cfg)
                     owner.on_event("自定义页 %d 图标已恢复默认" % (i + 1))
+                    self._json(200, {"ok": True, "config": cfg})
+                elif path == "/api/scheme/undo":
+                    i = self._page_arg(payload)
+                    if i is None:
+                        self._json(400, {"ok": False, "error": "页码无效"})
+                        return
+                    snap = owner._undo.pop(i, None)
+                    if not snap:
+                        self._json(400, {"ok": False, "error": "没有可撤销的导入"})
+                        return
+                    cfg = restore_page(load_config(), i, snap)
+                    if owner.on_config_saved:
+                        owner.on_config_saved(cfg)
+                    owner.on_event("撤销导入：页 %d 已恢复为导入前的设置" % (i + 1))
                     self._json(200, {"ok": True, "config": cfg})
                 elif path == "/api/capture/start":
                     source = payload.get("source")
