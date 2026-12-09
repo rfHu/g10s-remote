@@ -248,8 +248,27 @@ ICON_MIME = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
 ICON_EXTS = ("png", "jpg", "ico")
 
 
+# 光标置入的逃生阀（说明页不暴露，只留配置字段）。
+# 默认 True：按下麦克风后用 UIA 把光标补进输入框。改成 false 即退回 v0.0.4
+# 行为 —— 只录音，不起后台置入线程、不碰光标。判据与取舍见
+# docs/未来版本待办.md 第 3 条：不做成 UI 开关（没有正当的「想录音但不想光标动」
+# 场景），但必须留一个用户自己能改的口子，因为置入判错时后果不可逆。
+DEFAULT_VOICE_FOCUS = True
+
+
 def default_config():
-    return {"schema": 2, "pages": [default_page(0), default_page(1)]}
+    return {"schema": 2, "voice_focus": DEFAULT_VOICE_FOCUS,
+            "pages": [default_page(0), default_page(1)]}
+
+
+def voice_focus_enabled(cfg=None):
+    """读 voice_focus 字段：只有明确的 false 才关闭，缺字段/坏值一律按开。
+
+    取「失败就当作开」是有意的：这个字段的用途是让用户能关掉置入，
+    而不是让一个手写错的 null 悄悄把功能关掉。
+    """
+    src = cfg if isinstance(cfg, dict) else load_config()
+    return src.get("voice_focus", DEFAULT_VOICE_FOCUS) is not False
 
 
 def clean_icon_name(raw):
@@ -448,7 +467,7 @@ def _scale_icon_png(data):
             return None
         gfx = g
         lib.GdipGraphicsClear(gfx, 0x00000000)
-        lib.GdipSetInterpolationMode(gfx, 6)    # HighQualityBicubic：枚举到 6 为止
+        lib.GdipSetInterpolationMode(gfx, 7)    # HighQualityBicubic（枚举最后一个合法值）
         lib.GdipSetPixelOffsetMode(gfx, 2)      # HighQuality
         if lib.GdipDrawImageRectRectI(gfx, src, (side - dw) // 2, (side - dh) // 2,
                                       dw, dh, 0, 0, w, h, 2, None, None, None) != 0:
@@ -603,7 +622,10 @@ def import_scheme(cfg, i, raw):
     if not isinstance(doc, dict) or doc.get("format") != SCHEME_FORMAT:
         raise SchemeError("不是本程序的方案文件")
     try:
-        ver = int(doc.get("format_version", SCHEME_VERSION))
+        # 缺字段的一律按第 1 版格式读：这个字段从 v0.0.9 起就有，没有它只能是
+        # 手改过的文件。若这里默认成 SCHEME_VERSION，等格式真升到 2 的那天，
+        # 手改的旧文件会被当成新版格式解析 —— 那种错要到导入后才看得出来。
+        ver = int(doc.get("format_version", 1))
     except (TypeError, ValueError):
         ver = SCHEME_VERSION
     if ver > SCHEME_VERSION:
@@ -685,6 +707,9 @@ def normalize_config(raw):
     cfg = default_config()
     if not isinstance(raw, dict):
         return cfg
+    # 逃生阀字段要在整份覆盖保存时活下来：说明页提交的是「完整配置」，
+    # 它从 GET 拿到什么就原样带回什么，这里必须把它保留并归一成布尔。
+    cfg["voice_focus"] = raw.get("voice_focus", DEFAULT_VOICE_FOCUS) is not False
     pages_raw = raw.get("pages")
     if isinstance(pages_raw, list) and pages_raw:
         for i in range(PAGE_COUNT):

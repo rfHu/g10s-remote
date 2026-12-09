@@ -239,6 +239,20 @@ def log(msg):
                 pass
 
 
+def rotate_log(limit=1024 * 1024):
+    """启动时把超过 1 MB 的日志改名成 bridge.log.1（只留一份）。
+
+    日志只追加、从不清理，日常用一个月就会到几 MB；真出问题时那个文件既不好发
+    也不好读。轮转失败一律忽略（比如另一个实例占着文件），继续追加即可，
+    这件事不值得影响启动。
+    """
+    try:
+        if os.path.getsize(LOG_PATH) > limit:
+            os.replace(LOG_PATH, LOG_PATH + ".1")
+    except OSError:
+        pass
+
+
 # ---------------- SendInput 封装 ----------------
 class KEYBDINPUT(ctypes.Structure):
     _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD),
@@ -931,6 +945,11 @@ VOICE = Voice()
 # UIA 是跨进程调用，几十到几百毫秒，就地做等于把钩子拖死。
 _FOCUS_BUSY = threading.Event()     # 置入进行中（只用于后台补光标，不再吞按键）
 
+# 光标置入开关：main() 启动时按 config.json 的 voice_focus 赋值（改完要重启）。
+# 这是逃生阀而不是功能开关 —— 只在置入判错、字进了错框时用来一键退回旧行为，
+# 所以「重启才生效」是可接受的代价，换来的是运行期行为绝不会自己变。
+VOICE_FOCUS = True
+
 
 def voice_start(mods=None, vk=None):
     """麦克风键「开始说话」的唯一入口：先开始录音，再补光标。
@@ -943,7 +962,8 @@ def voice_start(mods=None, vk=None):
     """
     if not VOICE.press(mods, vk):
         return
-    if uia_focus is None:
+    # voice_focus=false 或 UIA 模块缺失：只录音，不起置入线程（v0.0.4 行为）。
+    if uia_focus is None or not VOICE_FOCUS:
         return
     if _FOCUS_BUSY.is_set():
         # 上一次置入还在跑（连按两下时会出现）。这一次不必再补一遍，
@@ -3050,6 +3070,7 @@ def main():
                          "默认拦截：只剩驱动层一次 toggle，随即用 API 复位")
     CFG = ap.parse_args()
 
+    rotate_log()
     _logf = open(LOG_PATH, "a", encoding="utf-8")
     log("=" * 50)
     log("G10S-Remote v%s" % read_version())
@@ -3070,12 +3091,22 @@ def main():
     # 自定义页的配置存在 %APPDATA%，升级 exe 后仍然保留。
     raw_cfg = custom_mode.load_raw()
     install_custom_actions(raw_cfg)
+    # 光标置入的逃生阀：说明页不暴露，只在 config.json 里留字段。
+    global VOICE_FOCUS
+    VOICE_FOCUS = custom_mode.voice_focus_enabled(CUSTOM_CFG)
+    if not VOICE_FOCUS:
+        log("光标置入已关闭（voice_focus=false）：按下麦克风只录音，不动光标")
     if raw_cfg and raw_cfg.get("schema") != 2:
         # 一次性迁移落盘：v0.0.7 的扁平配置进页面 1，页面 2 空白且关闭
         custom_mode.save_config(CUSTOM_CFG)
         log("配置已升级到两页：原键位与开关进入「%s」（%d 个按键），第二个自定义页空白"
             % (custom_mode.page_name(CUSTOM_CFG, 0),
                len(custom_mode.page_entry(CUSTOM_CFG, 0).get("bindings", {}))))
+    elif raw_cfg and "voice_focus" not in raw_cfg:
+        # 老配置里还没这个字段时补写一次，让人打开 config.json 就能看见它 ——
+        # 逃生阀的价值在于「想关的人找得到」，藏在「文档说有个字段」里等于没有。
+        custom_mode.save_config(CUSTOM_CFG)
+        log("配置已补上 voice_focus 字段（默认 true：按下麦克风后补光标）")
     for _i in range(custom_mode.PAGE_COUNT):
         log("%s：快捷切换%s，已配置 %d 个按键"
             % (custom_mode.page_name(CUSTOM_CFG, _i),

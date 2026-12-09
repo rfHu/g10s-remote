@@ -224,6 +224,17 @@ def main():
           bindings_sig(custom_mode.load_config()["pages"][1])
           == bindings_sig(snap["pages"][1]))
 
+    print("[7b] 缺 format_version 的手改文件按第 1 版读")
+    old = json.loads(json.dumps(scheme))
+    old.pop("format_version", None)
+    old["name"] = "手改版本"
+    code, body = req("/api/scheme/import?page=2", "POST", raw=json.dumps(old).encode(),
+                     headers={"Content-Type": "application/json"})
+    o2 = (jget(body).get("config") or {}).get("pages", [{}, {}])[1]
+    check("缺字段仍 200", code == 200, body[:120])
+    check("内容照导（6 条）", len(o2.get("bindings") or {}) == 6,
+          len(o2.get("bindings") or {}))
+
     print("[8] 内容越界：坏源键/坏动作被丢掉，其余照导")
     weird = json.loads(json.dumps(scheme))
     weird["bindings"]["vk:0x9999"] = {"actions": [{"kind": "key", "mods": [], "vk": 65}]}

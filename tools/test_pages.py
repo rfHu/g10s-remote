@@ -96,6 +96,24 @@ def main():
     check("落盘文件是 schema 2",
           json.load(open(custom_mode.CONFIG_PATH, encoding="utf-8")).get("schema") == 2)
 
+    print("[2b] voice_focus 逃生字段要活过整份保存")
+    check("默认是开", cfg.get("voice_focus") is True, cfg.get("voice_focus"))
+    cfg["voice_focus"] = False
+    code, body, _ = req("/api/config", "POST", {"config": cfg})
+    check("提交 false 后仍是 false",
+          json.loads(body)["config"].get("voice_focus") is False, body[:80])
+    check("落盘也是 false",
+          json.load(open(custom_mode.CONFIG_PATH, encoding="utf-8")).get("voice_focus") is False)
+    check("voice_focus_enabled() 读到 false",
+          custom_mode.voice_focus_enabled() is False)
+    check("手写 null 按开处理（只认明确的 false）",
+          custom_mode.voice_focus_enabled({"voice_focus": None}) is True)
+    check("页 1 的绑定没被这个字段牵连",
+          "vk:0x22" in custom_mode.load_config()["pages"][0]["bindings"])
+    cfg["voice_focus"] = True
+    code, body, _ = req("/api/config", "POST", {"config": cfg})
+    check("改回 true 生效", custom_mode.voice_focus_enabled() is True)
+
     print("[3] 改名")
     code, body, _ = req("/api/page/rename", "POST", {"page": 1, "name": "打游戏"})
     j = json.loads(body)
