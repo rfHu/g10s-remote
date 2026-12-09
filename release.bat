@@ -1,136 +1,153 @@
 @echo off
-chcp 65001 >nul 2>nul
+REM ±¾ÎÄ¼ş±ØĞë±£´æÎª GBK£¨cp936£©£ºcmd ÔÚ 936 ´úÂëÒ³ÏÂÖğ×Ö½Ú¶ÁÅú´¦Àí£¬
+REM ÎÄ¼şÀïÒ»µ©»ìÈë¸Ä¶¯´úÂëÒ³µÄÃüÁî£¬ºóÃæµÄĞĞ»á´Ó´íÎóµÄÆ«ÒÆ¿ªÊ¼½âÎö¡£
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 title Release G10S-Remote
+
+set "DRY="
+if /i "%~1"=="--dry-run" set "DRY=1"
 
 echo ============================================
 echo   Release G10S-Remote
 echo ============================================
 echo.
-echo è¿™ä¸ªè„šæœ¬åšçš„äº‹ï¼Œå°±æ˜¯ä¸€æ•´å¥—å‘ç‰ˆæµç¨‹ï¼š
-echo   1. æ£€æŸ¥ VERSION æ˜¯æ­£å¼å·ã€å·¥ä½œåŒºå·²æäº¤ã€tag æ²¡è¢«å ç”¨
-echo   2. ç»“æŸè¿˜å¼€ç€çš„æ—§è¿›ç¨‹ - æ‰“åŒ… - æ ¸å¯¹äº§ç‰©ä¸ release notes
-echo   3. æ‰“ tagï¼ŒæŠŠ main ä¸ tag æ¨åˆ° GitHub å’Œ Gitea
-echo   4. gh å»º Release å¹¶ä¸Šä¼  exeï¼Œæœ€åæ‰“å°è¿œç«¯çŠ¶æ€
+echo Õâ¸ö½Å±¾×öµÄÊÂ£¬¾ÍÊÇÕûÌ×·¢°æÁ÷³Ì£º
+echo   1. ¼ì²é VERSION ÊÇÕıÊ½ºÅ¡¢¹¤×÷ÇøÒÑÌá½»¡¢tag Ã»±»Õ¼ÓÃ
+echo   2. ½áÊø»¹¿ª×ÅµÄ¾É½ø³Ì - ´ò°ü - ºË¶Ô²úÎïÓë release notes
+echo   3. ´ò tag£¬°Ñ main Óë tag ÍÆµ½ GitHub ºÍ Gitea
+echo   4. gh ½¨ Release ²¢ÉÏ´« exe£¬×îºó´òÓ¡Ô¶¶Ë×´Ì¬
 echo.
-echo å‘ç‰ˆå‰è¯·ç¡®è®¤ï¼šCHANGELOG å·²å†™ã€è¯´æ˜é¡µå·²é‡æ–°ç”Ÿæˆã€æµ‹è¯•å¥—ä»¶å…¨è¿‡ã€‚
+if defined DRY (
+  echo ¡¾dry-run¡¿Ö»×öµ½´ò tag Ö®Ç°£¬²»»áÍÆÈÎºÎ¶«Î÷¡£
+) else (
+  echo ·¢°æÇ°ÇëÈ·ÈÏ£ºCHANGELOG ÒÑĞ´¡¢ËµÃ÷Ò³ÒÑÖØĞÂÉú³É¡¢²âÊÔÌ×¼şÈ«¹ı¡£
+)
 echo.
 pause
 
-REM ---------- 1. ç‰ˆæœ¬å· ----------
+REM ---------- 1. °æ±¾ºÅ ----------
 set /p VER=<VERSION
 if not defined VER (
-  echo [ERROR] VERSION æ–‡ä»¶æ˜¯ç©ºçš„ã€‚
+  echo [ERROR] VERSION ÎÄ¼şÊÇ¿ÕµÄ¡£
   goto :fail
 )
 echo %VER% | findstr /i "\-pre" >nul
 if not errorlevel 1 (
-  echo [ERROR] VERSION è¿˜æ˜¯é¢„å‘å¸ƒå· %VER% - é¢„å‘å¸ƒåªæœ¬åœ°æ‰“åŒ…ï¼Œä¸å‘ Releaseã€‚
-  echo         å…ˆæŠŠå®ƒæ”¹æˆæ­£å¼å·ï¼Œä¾‹å¦‚ 1.0.0ï¼Œå†è·‘è¿™ä¸ªè„šæœ¬ã€‚
+  echo [ERROR] VERSION »¹ÊÇÔ¤·¢²¼ºÅ %VER% - Ô¤·¢²¼Ö»±¾µØ´ò°ü£¬²»·¢ Release¡£
+  echo         ÏÈ°ÑËü¸Ä³ÉÕıÊ½ºÅ£¬ÀıÈç 1.0.0£¬ÔÙÅÜÕâ¸ö½Å±¾¡£
   goto :fail
 )
-echo ç‰ˆæœ¬: v%VER%
+echo °æ±¾: v%VER%
 echo.
 
-REM ---------- 2. å·¥ä½œåŒºå¿…é¡»å¹²å‡€ ----------
+REM ---------- 2. ¹¤×÷Çø±ØĞë¸É¾» ----------
 set "DIRTY="
 for /f "delims=" %%i in ('git status --porcelain') do set "DIRTY=1"
 if defined DIRTY (
-  echo [ERROR] å·¥ä½œåŒºæœ‰æœªæäº¤çš„æ”¹åŠ¨ã€‚Release å¿…é¡»å¯¹åº”ä¸€ä¸ªå·²æäº¤çš„ç‰ˆæœ¬ï¼š
+  echo [ERROR] ¹¤×÷ÇøÓĞÎ´Ìá½»µÄ¸Ä¶¯¡£Release ±ØĞë¶ÔÓ¦Ò»¸öÒÑÌá½»µÄ°æ±¾£º
   echo.
   git status --short
   echo.
-  echo         å…ˆæäº¤ï¼Œå†é‡æ–°è¿è¡Œæœ¬è„šæœ¬ã€‚
+  echo         ÏÈÌá½»£¬ÔÙÖØĞÂÔËĞĞ±¾½Å±¾¡£
   goto :fail
 )
-echo å·¥ä½œåŒºå¹²å‡€: å·²æäº¤ã€‚
+echo ¹¤×÷Çø¸É¾»: ÒÑÌá½»¡£
 
-REM ---------- 3. æ—¥æœŸä¸ tag ----------
+REM ---------- 3. ÈÕÆÚÓë tag ----------
 set "DATE="
 for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "Get-Date -Format yyyyMMdd"`) do set "DATE=%%i"
 if not defined DATE set "DATE=%date:~0,4%%date:~5,2%%date:~8,2%"
 set "TAG=v%VER%-%DATE%"
 git rev-parse -q --verify "refs/tags/%TAG%" >nul 2>nul
 if not errorlevel 1 (
-  echo [ERROR] tag %TAG% å·²ç»å­˜åœ¨ï¼Œè¯´æ˜è¿™ä¸ªç‰ˆæœ¬å‘è¿‡äº†ã€‚
-  echo         ç¡®è®¤ VERSION æ˜¯å¦è¯¥å¾€ä¸ŠåŠ ã€‚
+  echo [ERROR] tag %TAG% ÒÑ¾­´æÔÚ£¬ËµÃ÷Õâ¸ö°æ±¾·¢¹ıÁË¡£
+  echo         È·ÈÏ VERSION ÊÇ·ñ¸ÃÍùÉÏ¼Ó¡£
   goto :fail
 )
 echo tag: %TAG%
 
-REM ---------- 4. ç»“æŸæ®‹ç•™è¿›ç¨‹ ----------
+REM ---------- 4. ½áÊø²ĞÁô½ø³Ì ----------
 echo.
-echo ç»“æŸè¿˜å¼€ç€çš„ G10S-Remote è¿›ç¨‹...
+echo ½áÊø»¹¿ª×ÅµÄ G10S-Remote ½ø³Ì...
 set "ALIVE="
 for /f "usebackq delims=" %%p in (`powershell -NoProfile -Command "Get-Process G10S-Remote* -ErrorAction SilentlyContinue ^| ForEach-Object { $_.Id }"`) do (
-  echo   ç»“æŸ PID %%p
+  echo   ½áÊø PID %%p
   taskkill /F /PID %%p >nul 2>nul
   set "ALIVE=1"
 )
 if defined ALIVE (
   powershell -NoProfile -Command "if (Get-Process G10S-Remote* -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }"
   if errorlevel 1 (
-    echo [ERROR] è¿˜æœ‰è¿›ç¨‹æ²¡ç»“æŸï¼Œæ‰“åŒ…ä¼šæ’å•å®ä¾‹ä¿æŠ¤ã€‚
+    echo [ERROR] »¹ÓĞ½ø³ÌÃ»½áÊø£¬´ò°ü»á×²µ¥ÊµÀı±£»¤¡£
     goto :fail
   )
-  echo å·²å…¨éƒ¨ç»“æŸã€‚
+  echo ÒÑÈ«²¿½áÊø¡£
 ) else (
-  echo æ²¡æœ‰åœ¨è·‘çš„è¿›ç¨‹ã€‚
+  echo Ã»ÓĞÔÚÅÜµÄ½ø³Ì¡£
 )
 
-REM ---------- 5. æ‰“åŒ… ----------
+REM ---------- 5. ´ò°ü ----------
 echo.
-echo æ‰“åŒ…ä¸­ - å¤§çº¦åå‡ ç§’...
+echo ´ò°üÖĞ - ´óÔ¼Ê®¼¸Ãë...
 call build.bat <nul
 if errorlevel 1 (
-  echo [ERROR] build.bat å¤±è´¥ã€‚
+  echo [ERROR] build.bat Ê§°Ü¡£
   goto :fail
 )
 if not exist "dist\G10S-Remote-v%VER%.exe" (
-  echo [ERROR] æ‰¾ä¸åˆ° dist\G10S-Remote-v%VER%.exeã€‚
+  echo [ERROR] ÕÒ²»µ½ dist\G10S-Remote-v%VER%.exe¡£
   goto :fail
 )
 for %%A in ("dist\G10S-Remote-v%VER%.exe") do set "PKGSIZE=%%~zA"
 if !PKGSIZE! LSS 5000000 (
-  echo [ERROR] äº§ç‰©åªæœ‰ !PKGSIZE! å­—èŠ‚ï¼Œæ˜æ˜¾ä¸å¯¹ã€‚
+  echo [ERROR] ²úÎïÖ»ÓĞ !PKGSIZE! ×Ö½Ú£¬Ã÷ÏÔ²»¶Ô¡£
   goto :fail
 )
-echo äº§ç‰©: dist\G10S-Remote-v%VER%.exe  ^(!PKGSIZE! å­—èŠ‚^)
+echo ²úÎï: dist\G10S-Remote-v%VER%.exe  ^(!PKGSIZE! ×Ö½Ú^)
 
 REM ---------- 6. release notes ----------
 if not exist "dist\release-notes-v%VER%.md" (
-  echo [ERROR] ç¼ºå°‘ dist\release-notes-v%VER%.mdã€‚
-  echo         Release æ­£æ–‡å°±æ˜¯è¿™ä»½æ–‡ä»¶ï¼Œå…ˆå†™å¥½å†å‘ã€‚
+  echo [ERROR] È±ÉÙ dist\release-notes-v%VER%.md¡£
+  echo         Release ÕıÎÄ¾ÍÊÇÕâ·İÎÄ¼ş£¬ÏÈĞ´ºÃÔÙ·¢¡£
   goto :fail
 )
-echo æ­£æ–‡: dist\release-notes-v%VER%.md
+echo ÕıÎÄ: dist\release-notes-v%VER%.md
 
-REM ---------- 7. æ‰“ tag ----------
+if defined DRY (
+  echo.
+  echo ============================================
+  echo   dry-run ½áÊø£ºÒ»ÇĞ¾ÍĞ÷£¬µ« tag Óë Release ¶¼Ã»¶¯¡£
+  echo ============================================
+  pause
+  exit /b 0
+)
+
+REM ---------- 7. ´ò tag ----------
 echo.
 git tag "%TAG%"
 if errorlevel 1 (
-  echo [ERROR] æ‰“ tag å¤±è´¥ã€‚
+  echo [ERROR] ´ò tag Ê§°Ü¡£
   goto :fail
 )
-echo å·²æ‰“ tag: %TAG%
+echo ÒÑ´ò tag: %TAG%
 
-REM ---------- 8. æ¨ main ä¸ tag ----------
+REM ---------- 8. ÍÆ main Óë tag ----------
 echo.
-echo æ¨é€ main ä¸ tag - GitHub ä¸ Gitea æ˜¯åŒä¸€æ¬¡ push çš„ä¸¤ä¸ª url...
+echo ÍÆËÍ main Óë tag - origin µÄÁ½¸ö push url ¾ÍÊÇ GitHub Óë Gitea...
 git -c protocol.version=0 push origin main
 if errorlevel 1 (
-  echo [ERROR] æ¨ main å¤±è´¥ã€‚tag å·²æ‰“åœ¨æœ¬æœºï¼Œä¿®å¥½ç½‘ç»œåæ‰‹åŠ¨é‡æ¨å³å¯ã€‚
+  echo [ERROR] ÍÆ main Ê§°Ü¡£tag ÒÑ´òÔÚ±¾»ú£¬ĞŞºÃÍøÂçºóÊÖ¶¯ÖØÍÆ¼´¿É¡£
   goto :fail
 )
 git -c protocol.version=0 push origin "%TAG%"
 if errorlevel 1 (
-  echo [ERROR] æ¨ tag å¤±è´¥ã€‚
+  echo [ERROR] ÍÆ tag Ê§°Ü¡£
   goto :fail
 )
-echo æ¨é€å®Œæˆã€‚
+echo ÍÆËÍÍê³É¡£
 
-REM ---------- 9. å»º Release ----------
+REM ---------- 9. ½¨ Release ----------
 echo.
 where gh >nul 2>nul
 if errorlevel 1 (
@@ -138,28 +155,28 @@ if errorlevel 1 (
 ) else (
   set "GH=gh"
 )
-echo å»º Release - ä¸Šä¼  exe å¯èƒ½è¦ä¸€ä¼šå„¿...
-"%GH%" release create "%TAG%" "dist\G10S-Remote-v%VER%.exe" --title "G10S Pro é¥æ§å™¨æ¡¥æ¥ v%VER%" --notes-file "dist\release-notes-v%VER%.md"
+echo ½¨ Release - ÉÏ´« exe ¿ÉÄÜÒªÒ»»á¶ù...
+"%GH%" release create "%TAG%" "dist\G10S-Remote-v%VER%.exe" --title "G10S Pro Ò£¿ØÆ÷ÇÅ½Ó v%VER%" --notes-file "dist\release-notes-v%VER%.md"
 if errorlevel 1 (
-  echo [ERROR] gh release create å¤±è´¥ã€‚
+  echo [ERROR] gh release create Ê§°Ü¡£
   goto :fail
 )
 
-REM ---------- 10. æ ¸å®è¿œç«¯çŠ¶æ€ ----------
+REM ---------- 10. ºËÊµÔ¶¶Ë×´Ì¬ ----------
 echo.
-echo è¿œç«¯çŠ¶æ€:
+echo Ô¶¶Ë×´Ì¬:
 "%GH%" release view "%TAG%" --json tagName,url,assets --jq ".tagName, .url, (.assets[] | .name + \"  \" + .state)"
 echo.
-echo ä»¥ä¸Šé™„ä»¶çŠ¶æ€åº”ä¸º uploadedï¼Œæ‰ç®—çœŸçš„å‘å‡ºå»äº†ã€‚
+echo ÒÔÉÏ¸½¼ş×´Ì¬Ó¦Îª uploaded£¬²ÅËãÕæµÄ·¢³öÈ¥ÁË¡£
 
-REM ---------- 11. èµ·æ–°åŒ… ----------
+REM ---------- 11. ÆğĞÂ°ü ----------
 echo.
-echo å¯åŠ¨æ–°ç‰ˆæœ¬...
+echo Æô¶¯ĞÂ°æ±¾...
 start "" "dist\G10S-Remote-v%VER%.exe"
-echo å·²å¯åŠ¨ï¼Œè¯·ç¡®è®¤æ‰˜ç›˜å›¾æ ‡å‡ºç°ã€å³é”®èœå•ç‰ˆæœ¬å·æ­£ç¡®ã€‚
+echo ÒÑÆô¶¯£¬ÇëÈ·ÈÏÍĞÅÌÍ¼±ê³öÏÖ¡¢°æ±¾ºÅÕıÈ·¡£
 echo.
 echo ============================================
-echo   å‘å¸ƒå®Œæˆ: %TAG%
+echo   ·¢²¼Íê³É: %TAG%
 echo ============================================
 pause
 exit /b 0
@@ -167,11 +184,11 @@ exit /b 0
 :fail
 echo.
 echo ============================================
-echo   å·²ä¸­æ­¢ã€‚å‘å¸ƒæ²¡æœ‰å®Œæˆï¼Œè¯·æŒ‰ä¸Šé¢é‚£è¡Œå¤„ç†ã€‚
+echo   ÒÑÖĞÖ¹¡£·¢²¼Ã»ÓĞÍê³É£¬Çë°´ÉÏÃæÄÇĞĞ´¦Àí¡£
 echo.
-echo   è‹¥åœåœ¨ã€Œæ‰“ tagã€ä¹‹åçš„æ­¥éª¤ï¼Œtag å·²ç»åœ¨æœ¬æœºäº†ï¼š
-echo     git tag -d %TAG%            æ’¤æ‰æœ¬åœ° tag åé‡è·‘
-echo     gh release create ...       åªè¡¥å‘ Release
+echo   ÈôÍ£ÔÚ¡¸´ò tag¡¹Ö®ºóµÄ²½Öè£¬tag ÒÑ¾­ÔÚ±¾»úÁË£º
+echo     git tag -d %TAG%            ³·µô±¾µØ tag ºóÖØÅÜ
+echo     gh release create ...       Ö»²¹·¢ Release
 echo ============================================
 pause
 exit /b 1
