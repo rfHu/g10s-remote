@@ -1452,20 +1452,21 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
       var ptr = pointerOf(i);
       // 两行：卡片只有两百多像素宽，一行塞不下单位名
       ptrRow.innerHTML =
-        '<div class="ptr-k">速度（像素/秒）</div>' +
+        '<div class="ptr-k">速度（屏宽%/秒）</div>' +
         '<div class="ptr-inline">' +
         '<label>初始 <input type="number" class="ptr-in" data-k="speed" ' +
-        'min="20" max="2000" step="10"></label>' +
+        'min="1" max="200" step="1"></label>' +
         '<span class="ptr-arrow">→</span>' +
         '<label>最终 <input type="number" class="ptr-in" data-k="speed_max" ' +
-        'min="20" max="3000" step="10"></label>' +
+        'min="1" max="200" step="1"></label>' +
         '</div>';
       ptrRow.querySelector('[data-k="speed"]').value = ptr.speed;
       ptrRow.querySelector('[data-k="speed_max"]').value = ptr.speed_max;
       ptrRow.querySelectorAll('.ptr-in').forEach(function (inp) {
         inp.addEventListener('change', function () {
           var v = parseInt(inp.value, 10);
-          if (!v || v < 20) v = 20;
+          if (!v || v < 1) v = 1;
+          if (v > 200) v = 200;
           inp.value = v;
           savePointer(i, inp.dataset.k, v);
         });
@@ -1505,10 +1506,10 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
     requestAnimationFrame(refresh);
   }
 
-  // 鼠标移动的手感参数：整页一份，缺省用服务端同一套默认值（200 → 800）。
+  // 鼠标移动的手感参数：整页一份，缺省用服务端同一套默认值（10 → 40，屏宽%/秒）。
   function pointerOf(i) {
     var p = ((fullCfg && fullCfg.pages && fullCfg.pages[i]) || {}).pointer || {};
-    return { speed: p.speed || 200, speed_max: p.speed_max || 800 };
+    return { speed: p.speed || 10, speed_max: p.speed_max || 40 };
   }
 
   function savePointer(i, key, val) {

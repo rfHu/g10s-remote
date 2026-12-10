@@ -76,21 +76,23 @@ def main():
           vk_t[0x28][2])
 
     print("[4] 手感参数规整")
-    p = cm.normalize_pointer({"speed": 300, "speed_max": 900})
+    p = cm.normalize_pointer({"speed": 30, "speed_max": 90})
     check("缺的 accel_ms 补默认", p.get("accel_ms") == 600, p)
     p2 = cm.normalize_pointer({"speed": 5, "speed_max": 99999})
-    check("越界夹回范围", p2["speed"] == 20 and p2["speed_max"] == 3000, p2)
-    p3 = cm.normalize_pointer({"speed": 900, "speed_max": 300})
-    check("最终低于初始时抬到初始", p3["speed_max"] == 900, p3)
+    check("越界夹回范围", p2["speed"] == 5 and p2["speed_max"] == 200, p2)
+    p2b = cm.normalize_pointer({"speed": 0, "speed_max": -3})
+    check("下界也夹回", p2b["speed"] == 1 and p2b["speed_max"] == 1, p2b)
+    p3 = cm.normalize_pointer({"speed": 60, "speed_max": 30})
+    check("最终低于初始时抬到初始", p3["speed_max"] == 60, p3)
     check("整块都不认识 -> None", cm.normalize_pointer({"step": 3}) is None)
     check("不是字典 -> None", cm.normalize_pointer("fast") is None)
 
     print("[5] 存进配置：pointer 是认识的页面级字段")
     c2 = cm.normalize_config(cfg2(page({
         "vk:0x26": {"actions": [{"kind": "mouse_move", "direction": "up"}]},
-    }, pointer={"speed": 300, "speed_max": 900})))
+    }, pointer={"speed": 30, "speed_max": 90})))
     p1 = c2["pages"][0]
-    check("speed 落库", p1.get("pointer", {}).get("speed") == 300, p1.get("pointer"))
+    check("speed 落库", p1.get("pointer", {}).get("speed") == 30, p1.get("pointer"))
     check("accel_ms 补全", p1["pointer"].get("accel_ms") == 600)
     check("不进 unrecognized",
           "pointer" not in (p1.get("unrecognized") or {}).get("page", {}),
@@ -101,14 +103,14 @@ def main():
 
     print("[6] 导出带着走，导入读得回")
     sch = cm.export_scheme(c2, 0)
-    check("导出带 pointer", sch.get("pointer", {}).get("speed") == 300,
+    check("导出带 pointer", sch.get("pointer", {}).get("speed") == 30,
           sch.get("pointer"))
     check("导出不出现内部字段 unrecognized",
           "unrecognized" not in json.dumps(sch, ensure_ascii=False))
     fresh, summary = cm.import_scheme(
         cfg2(page({})), 0, json.dumps(sch).encode())
     got = fresh["pages"][0]
-    check("导入读回 pointer", got.get("pointer", {}).get("speed") == 300,
+    check("导入读回 pointer", got.get("pointer", {}).get("speed") == 30,
           got.get("pointer"))
     check("导入带回移动动作", "vk:0x26" in got["bindings"], sorted(got["bindings"]))
     check("摘要计数对", summary["count"] == 1, summary)
@@ -121,32 +123,44 @@ def main():
     print("[8] 页面互拷：参数跟着走")
     src = cm.normalize_config(cfg2(
         page({"vk:0x26": {"actions": [{"kind": "mouse_move", "direction": "up"}]}},
-             pointer={"speed": 320, "speed_max": 950}, name="源"),
+             pointer={"speed": 32, "speed_max": 95}, name="源"),
         page({}, name="目标")))
     copied, summ = cm.copy_page(src, 1, "page")
     check("拷到页 2 的动作在", "vk:0x26" in copied["pages"][1]["bindings"],
           sorted(copied["pages"][1]["bindings"]))
     check("拷到页 2 的速度也在",
-          copied["pages"][1].get("pointer", {}).get("speed") == 320,
+          copied["pages"][1].get("pointer", {}).get("speed") == 32,
           copied["pages"][1].get("pointer"))
 
-    print("[9] 执行层：步长插值")
+    print("[9] 执行层：步长插值（速度是屏宽%/秒，按屏宽换像素）")
     import bridge
-    sp = {"speed": 200, "speed_max": 800, "accel_ms": 600}
+    # 10% -> 40% / 秒，600ms 加速到位；1920 宽时即 192 -> 768 像素/秒
+    sp = {"speed": 10, "speed_max": 40, "accel_ms": 600}
+    w = 1920
     check("按下瞬间 = 初始速度",
-          abs(bridge.pointer_step_px(sp, 0) - 3.2) < 1e-6,
-          bridge.pointer_step_px(sp, 0))
-    check("中点线性", abs(bridge.pointer_step_px(sp, 300) - 8.0) < 1e-6,
-          bridge.pointer_step_px(sp, 300))
-    check("到点 = 最终速度", abs(bridge.pointer_step_px(sp, 600) - 12.8) < 1e-6,
-          bridge.pointer_step_px(sp, 600))
-    check("封顶后不再加速", abs(bridge.pointer_step_px(sp, 10000) - 12.8) < 1e-6,
-          bridge.pointer_step_px(sp, 10000))
+          abs(bridge.pointer_step_px(sp, 0, w) - 3.072) < 1e-6,
+          bridge.pointer_step_px(sp, 0, w))
+    check("中点线性", abs(bridge.pointer_step_px(sp, 300, w) - 7.68) < 1e-6,
+          bridge.pointer_step_px(sp, 300, w))
+    check("到点 = 最终速度", abs(bridge.pointer_step_px(sp, 600, w) - 12.288) < 1e-6,
+          bridge.pointer_step_px(sp, 600, w))
+    check("封顶后不再加速", abs(bridge.pointer_step_px(sp, 10000, w) - 12.288) < 1e-6,
+          bridge.pointer_step_px(sp, 10000, w))
+    # 同一份配置换屏：步长严格按屏宽等比缩放，观感（占屏比例）不变
+    a = bridge.pointer_step_px(sp, 300, 1280)
+    b = bridge.pointer_step_px(sp, 300, 3840)
+    check("跨分辨率按屏宽等比", abs(b / a - 3.0) < 1e-9, (a, b))
+    check("缺省 width 时按当前逻辑屏宽算",
+          abs(bridge.pointer_step_px(sp, 0) -
+              10 / 100.0 * bridge.pointer_screen_width() * 0.016) < 1e-9,
+          bridge.pointer_screen_width())
 
     print("[10] 执行层：按住/松开状态机")
     bridge._PTR["keys"].clear()
     bridge.pointer_press(0x26, "up")
     check("按下登记", bridge._PTR["keys"] == {0x26: "up"}, bridge._PTR["keys"])
+    check("按下时记下屏宽（按比例换算的基准）", bridge._PTR["width"] > 0,
+          bridge._PTR["width"])
     bridge.pointer_press(0x26, "up")
     check("系统重复不重复登记", len(bridge._PTR["keys"]) == 1, bridge._PTR["keys"])
     bridge.pointer_press(0x28, "down")

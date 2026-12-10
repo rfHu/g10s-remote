@@ -368,10 +368,13 @@ MOUSE_DIRS = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
 MOUSE_DIR_LABEL = {"up": "鼠标向上", "down": "鼠标向下",
                    "left": "鼠标向左", "right": "鼠标向右"}
 # 页面级手感参数。speed 是按住瞬间的慢速，speed_max 是加速到位后的快速，单位
-# 像素/秒；accel_ms 是走完这段加速用的时间。**只在开发版暴露调节界面**：
-# 正式版没有输入框，用户选「鼠标移动」拿到的就是这里写死的默认值。
-POINTER_DEFAULTS = {"speed": 200, "speed_max": 800, "accel_ms": 600}
-POINTER_RANGE = {"speed": (20, 2000), "speed_max": (20, 3000), "accel_ms": (100, 3000)}
+# **屏宽百分比/秒**（100 = 一秒扫过一整个屏宽）；accel_ms 是走完这段加速用的时间。
+# 为什么不用像素/秒：同一个像素速度在 1080p 与 4K 上是完全不同的观感，写死进固定
+# 模式后换个屏幕就失灵（4K 不缩放比 1080p 慢 3 倍）。人判断快慢靠的是「按住几秒
+# 能扫多大一屏」，所以基准取屏宽，运行时再乘当前逻辑屏宽换成像素。
+# **只在开发版暴露调节界面**：正式版没有输入框，用户选「鼠标移动」拿到的就是写死的值。
+POINTER_DEFAULTS = {"speed": 10, "speed_max": 40, "accel_ms": 600}
+POINTER_RANGE = {"speed": (1, 200), "speed_max": (1, 200), "accel_ms": (100, 3000)}
 
 
 class SchemeError(ValueError):

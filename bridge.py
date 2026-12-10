@@ -456,7 +456,7 @@ def tap_mouse(button):
 # 全局设置（默认约 30 次/秒）—— 等于让另一个软件的设置决定瞄准速度。这里自己
 # 按 16ms 走一步：按下即动、松开即停，速度只由页面里的 pointer 参数决定。
 POINTER_INTERVAL_MS = 16
-_PTR = {"keys": {}, "t0": 0.0, "acc": [0.0, 0.0], "timer": 0, "params": None}
+_PTR = {"keys": {}, "t0": 0.0, "acc": [0.0, 0.0], "timer": 0, "params": None, "width": 0}
 
 
 def pointer_stop_all():
@@ -467,7 +467,22 @@ def pointer_stop_all():
     _PTR["timer"] = 0
     _PTR["keys"].clear()
     _PTR["t0"] = 0.0
+    _PTR["width"] = 0
     _PTR["acc"][0] = _PTR["acc"][1] = 0.0
+
+
+def pointer_screen_width():
+    """「屏宽百分比」的换算基准：当前逻辑屏宽。
+
+    本程序没有声明 DPI 感知，系统会把坐标按缩放折算后再给过来，所以这里拿到的
+    已经是逻辑宽度 —— 300% 缩放的 4K 屏报 1280，100% 缩放的 1080p 屏报 1920。
+    但这两者的「同样的百分比能扫过同样大的一屏」观感一致，正是我们要的口径。
+    """
+    try:
+        w = int(u32.GetSystemMetrics(0))
+    except Exception:
+        w = 0
+    return w if w > 0 else 1920        # 取不到就按最常见的 1080p 屏宽算，别让移动失灵
 
 
 def pointer_press(vk, direction):
@@ -477,6 +492,9 @@ def pointer_press(vk, direction):
     if not _PTR["keys"]:
         _PTR["t0"] = time.time()      # 加速从「这一下真正按下去」开始算
         _PTR["params"] = custom_mode.pointer_params(CUSTOM_CFG, custom_page_of() or 0)
+        # 屏宽在按下这一刻定下来走完整段：中途改分辨率/换缩放的概率极低，
+        # 但每步都读一次会让「正按着时系统切了缩放」把速度跳一下。
+        _PTR["width"] = pointer_screen_width()
     _PTR["keys"][vk] = direction
     if not _PTR["timer"] and HWND:
         _PTR["timer"] = u32.SetTimer(HWND, TIMER_POINTER, POINTER_INTERVAL_MS, None)
@@ -488,16 +506,18 @@ def pointer_release(vk):
         pointer_stop_all()
 
 
-def pointer_step_px(cfg, elapsed_ms):
+def pointer_step_px(cfg, elapsed_ms, width=None):
     """按住 elapsed_ms 之后，一步（16ms）该走多少像素；可以小于 1。
 
-    在初始速度与最终速度之间线性插值，到 accel_ms 就封顶 —— 不封顶的话按住
-    十秒之后光标会飞出去，用户想停也停不住。
+    速度是「屏宽百分比/秒」，width 是逻辑屏宽（缺省现读），乘出像素再按 16ms
+    折算成每步。在初始速度与最终速度之间线性插值，到 accel_ms 就封顶 —— 不封顶
+    的话按住十秒之后光标会飞出去，用户想停也停不住。
     """
     span = max(1, int(cfg["accel_ms"]))
     k = min(1.0, max(0.0, elapsed_ms) / span)
-    speed = cfg["speed"] + (cfg["speed_max"] - cfg["speed"]) * k
-    return speed * (POINTER_INTERVAL_MS / 1000.0)
+    pct = cfg["speed"] + (cfg["speed_max"] - cfg["speed"]) * k
+    px_per_sec = pct / 100.0 * (width or pointer_screen_width())
+    return px_per_sec * (POINTER_INTERVAL_MS / 1000.0)
 
 
 def pointer_tick():
@@ -507,7 +527,7 @@ def pointer_tick():
         pointer_stop_all()
         return
     cfg = _PTR["params"] or custom_mode.pointer_params(CUSTOM_CFG, custom_page_of() or 0)
-    step = pointer_step_px(cfg, (time.time() - _PTR["t0"]) * 1000.0)
+    step = pointer_step_px(cfg, (time.time() - _PTR["t0"]) * 1000.0, _PTR["width"])
     dx = dy = 0.0
     for direction in keys.values():
         ux, uy = custom_mode.MOUSE_DIRS.get(direction, (0, 0))
