@@ -197,6 +197,19 @@
   }
   .custom-tools button:hover { border-color:#7C3AED; color:#7C3AED; }
   .custom-tools .mode-jump { margin:0; flex:none; }
+  /* 整页操作（导出/导入/复制/清空）当成一组：换行时整组一起下来，
+     不会出现「复制按钮掉到第二行、和清空挤在一起」这种拆散。 */
+  .custom-tools .tool-actions {
+    display:flex; align-items:center; gap:12px; margin-left:auto;
+    flex-wrap:nowrap; justify-content:flex-end;
+  }
+  .custom-tools .tool-actions button { margin-left:0; }
+  .custom-tools .copy-box { display:flex; align-items:center; gap:8px; }
+  .custom-tools .copy-box select {
+    margin:0; border:1px solid var(--line); background:#fff; color:var(--muted);
+    border-radius:8px; padding:7px 8px; font:inherit; font-size:12.5px; cursor:pointer;
+    max-width:150px;
+  }
   .custom-tools button.primary { background:#7C3AED; border-color:#7C3AED; color:#fff; }
   .custom-tools button.primary:hover { background:#6D28D9; }
   .custom-grid {
@@ -543,15 +556,25 @@
   </section>
 
     <section id="p4">
-    <p class="lead">这是<strong>自定义页 1</strong>：点卡片左边的按钮后按键盘组合，或在中间下拉选鼠标按键 / 滚轮；两者可同时保留，右边 × 清空。修改会<b>自动保存</b>。该页<b>默认关闭</b>，要由你主动打开开关才会参与快捷切换。</p>
+    <p class="lead">这是<strong>自定义页 1</strong>：点卡片左边的按钮后按键盘组合，或在中间下拉选鼠标按键 / 滚轮；两者可同时保留，右边 × 清空。修改会<b>自动保存</b>。该页<b>默认关闭</b>，要由你主动打开开关才会参与快捷切换。懒得从零配 16 条，就用<b>复制到本页</b>：从另一页、或从对话 / 观看模式搬一份过来，再改几条。</p>
     <div class="custom-tools">
       <button type="button" class="mode-jump" data-mode="custom1">切换至自定义 1</button>
       <label class="switch"><input type="checkbox" id="enabled1"><span class="slider"></span></label>
       <span class="switch-label">允许静音键 / 托盘左键切到本页</span>
+      <span class="tool-actions">
       <button type="button" id="exportScheme1" title="把本页的按键、备注、名字和图标存成一个文件">导出方案</button>
       <button type="button" id="importScheme1" title="从方案文件恢复本页（会覆盖现有设置，可撤销）">导入方案</button>
       <input type="file" accept=".json,.g10s,application/json" hidden id="schemeFile1">
+      <span class="copy-box">
+        <select id="copySrc1" aria-label="复制来源" title="选择要复制过来的来源：另一页的设置最完整；固定模式只搬程序接管过的那些键">
+          <option value="page">另一页「自定义 2」</option>
+          <option value="edit">对话模式</option>
+          <option value="watch">观看模式</option>
+        </select>
+        <button type="button" id="copyPage1" title="把选中的来源整页复制过来（会覆盖本页设置，可撤销）">复制到本页</button>
+      </span>
       <button id="resetPage1" type="button">清空全部</button>
+      </span>
     </div>
     <div class="page-bar">
       <div>
@@ -601,15 +624,25 @@
   </section>
 
   <section id="p5">
-    <p class="lead">这是<strong>自定义页 2</strong>：点卡片左边的按钮后按键盘组合，或在中间下拉选鼠标按键 / 滚轮；两者可同时保留，右边 × 清空。修改会<b>自动保存</b>。该页<b>默认关闭</b>，要由你主动打开开关才会参与快捷切换。</p>
+    <p class="lead">这是<strong>自定义页 2</strong>：点卡片左边的按钮后按键盘组合，或在中间下拉选鼠标按键 / 滚轮；两者可同时保留，右边 × 清空。修改会<b>自动保存</b>。该页<b>默认关闭</b>，要由你主动打开开关才会参与快捷切换。懒得从零配 16 条，就用<b>复制到本页</b>：从另一页、或从对话 / 观看模式搬一份过来，再改几条。</p>
     <div class="custom-tools">
       <button type="button" class="mode-jump" data-mode="custom2">切换至自定义 2</button>
       <label class="switch"><input type="checkbox" id="enabled2"><span class="slider"></span></label>
       <span class="switch-label">允许静音键 / 托盘左键切到本页</span>
+      <span class="tool-actions">
       <button type="button" id="exportScheme2" title="把本页的按键、备注、名字和图标存成一个文件">导出方案</button>
       <button type="button" id="importScheme2" title="从方案文件恢复本页（会覆盖现有设置，可撤销）">导入方案</button>
       <input type="file" accept=".json,.g10s,application/json" hidden id="schemeFile2">
+      <span class="copy-box">
+        <select id="copySrc2" aria-label="复制来源" title="选择要复制过来的来源：另一页的设置最完整；固定模式只搬程序接管过的那些键">
+          <option value="page">另一页「自定义 1」</option>
+          <option value="edit">对话模式</option>
+          <option value="watch">观看模式</option>
+        </select>
+        <button type="button" id="copyPage2" title="把选中的来源整页复制过来（会覆盖本页设置，可撤销）">复制到本页</button>
+      </span>
       <button id="resetPage2" type="button">清空全部</button>
+      </span>
     </div>
     <div class="page-bar">
       <div>
@@ -1222,6 +1255,8 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
         schemeExp: document.getElementById('exportScheme' + n),
         schemeImp: document.getElementById('importScheme' + n),
         schemeFile: document.getElementById('schemeFile' + n),
+        copySel: document.getElementById('copySrc' + n),
+        copyBtn: document.getElementById('copyPage' + n),
         jump: document.querySelector('.mode-jump[data-mode="custom' + n + '"]')
       });
     }
@@ -1541,6 +1576,13 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
       var modeName = document.getElementById('modeName' + pageNo(i));
       if (modeName) modeName.textContent = name;
     }
+    // 来源下拉里那一项要用另一页现在的名字（页可改名）。放在第二个循环：
+    // 两页名字都在上一轮循环里更新完，一次就能取到对的。
+    for (var k = 0; k < PAGE_COUNT; k++) {
+      if (!pageEls[k].copySel) continue;
+      var opt = pageEls[k].copySel.querySelector('option[value="page"]');
+      if (opt) opt.textContent = '另一页「' + pageNames[1 - k] + '」';
+    }
     refreshModeButtons();
   }
 
@@ -1796,10 +1838,10 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
     });
   }
 
-  function undoImport(i) {
+  function undoImport(i, msg) {
     api('/api/scheme/undo?page=' + pageNo(i), 'POST', {}).then(function (j) {
       applyConfigToPage(i, j.config);
-      cstatus(i, '已撤销，恢复为导入前的设置');
+      cstatus(i, msg || '已撤销，恢复为导入前的设置');
     }).catch(function (e) {
       cstatus(i, '撤销失败：' + e.message, true);
     });
@@ -1842,6 +1884,78 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
     });
   }
 
+  // ---------------- 从其他页复制 ----------------
+  // 判定原则（2026-12-10 拍板）：**硬件原生照原样显示（不生成绑定），
+  // 程序接管过的转成对应快捷键**。所以复制结果分两半：`items` 是转过来的，
+  // `native` 留给原生。后者由服务端按本次实际复制的内容现算，前端不猜。
+  function copyConfirmText(i, plan) {
+    var lines = ['将把「' + plan.label + '」整页复制到「' + pageNames[i] + '」。'];
+    if (plan.old_count) lines.push('本页现有的 ' + plan.old_count + ' 条设置会被清空。');
+    if (!plan.count) {
+      lines.push('这个来源目前没有任何设置，复制过来等于清空本页。');
+    } else if (plan.source === 'page') {
+      lines.push('复制过来 ' + plan.count + ' 条设置（备注一并带过来）。');
+    } else {
+      lines.push('');
+      lines.push('复制过来 ' + plan.count + ' 条：');
+      (plan.items || []).forEach(function (it) {
+        lines.push('  ' + it.source + ' → ' + it.action);
+      });
+    }
+    if (plan.native && plan.native.length) {
+      lines.push('');
+      lines.push('其余按键（' + plan.native.join('、') + '）在本页保持出厂默认。');
+    }
+    if (plan.name !== pageNames[i]) {
+      lines.push('页名：' + pageNames[i] + ' → ' + plan.name);
+    }
+    // 固定模式复制不改图标（图标是页自己的东西）；自定义页之间才整份搬。
+    // 两边都是默认图标时不说一句废话。
+    if (plan.icon && !plan.icon.keep && (plan.icon.copy || plan.icon.old)) {
+      lines.push('图标：' + (plan.icon.copy ? '换成另一页的图标' : '恢复为默认图标'));
+    }
+    (plan.notes || []).forEach(function (n) { lines.push('⚠ ' + n); });
+    if (plan.future) {
+      lines.push('⚠ 复制过来 ' + plan.future + ' 条设置来自更新版本，本版本不生效，会原样保留');
+    }
+    if (plan.cleared_future) {
+      lines.push('⚠ 本页原有 ' + plan.cleared_future + ' 条来自更新版本的设置会被清空；' +
+                 '要留着请先导出方案文件');
+    }
+    lines.push('');
+    lines.push('原设置会备份到 config.bak.json，复制后还能点「撤销」还原。继续？');
+    return lines.join(LF);
+  }
+
+  function doCopy(i, source) {
+    var q = '/api/page/copy/preview?page=' + pageNo(i) +
+            '&from=' + encodeURIComponent(source);
+    api(q).then(function (j) {
+      if (!window.confirm(copyConfirmText(i, j.plan))) {
+        cstatus(i, '已取消，设置未改动');
+        return null;
+      }
+      cancelCaptureIfAny();      // 复制会重建卡片，正在捕获的那张卡会消失
+      return api('/api/page/copy', 'POST', {page: pageNo(i), from: source})
+        .then(function (r) {
+          applyConfigToPage(i, r.config);
+          var s = r.summary || {};
+          var msg = '已从「' + (s.label || '') + '」复制：' + (s.count || 0) + ' 条设置';
+          if (!pageEls[i].toggle.checked) msg += '。本页开关仍是关闭，要生效请打开开关';
+          cstatusLink(i, msg, '撤销此次复制',
+                      function () { undoImport(i, '已撤销，恢复为复制前的设置'); });
+        });
+    }).catch(function (e) {
+      cstatus(i, '复制失败：' + e.message, true);
+    });
+  }
+
+  function initPageCopy(i) {
+    pageEls[i].copyBtn.addEventListener('click', function () {
+      doCopy(i, pageEls[i].copySel.value);
+    });
+  }
+
   function resetPage(i) {
     customCardEls(i).forEach(function (card) {
       var b = card.querySelector('.combo');
@@ -1866,7 +1980,8 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
     buildPageEls();
     if (!customReady) {
       cstatus(0, '请从托盘打开「按键说明」，才能使用改键功能。', true);
-      document.querySelectorAll('.custom-tools button, .custom-tools input, .page-bar button')
+      document.querySelectorAll('.custom-tools button, .custom-tools input, ' +
+                                '.custom-tools select, .page-bar button')
         .forEach(function (x) { x.disabled = true; });
       return;
     }
@@ -1883,6 +1998,7 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
         });
         initPageIcon(idx);
         initPageScheme(idx);
+        initPageCopy(idx);
       })(i);
     }
     api('/api/config').then(function (r) {

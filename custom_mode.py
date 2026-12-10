@@ -738,6 +738,135 @@ def restore_page(cfg, i, snap):
     return save_config(fresh)
 
 
+# ---------------- 复制到本页 ----------------
+# 三种来源：另一个自定义页、对话模式、观看模式。**整页覆盖**，不合并 ——
+# 「基于已有设置改几条」才是这个功能的真实用法，逐条问「这条要不要」没人受得了。
+#
+# 判定原则（2026-12-10 用户拍板）：**硬件原生照原样显示（不生成绑定），
+# 程序接管过的转成对应快捷键**。固定模式的映射表在执行侧（bridge.py 的
+# KEY_ACTIONS_BY_MODE），这里绝不抄第二份 —— 由 bridge 通过 on_preset_copy
+# 回调把「它此刻实际在做什么」转成 bindings 传进来。两处各抄一份对照表，
+# 改了一边忘了另一边，就会变成「复制过来的和模式里真正跑的不一样」。
+COPY_PRESETS = {"edit": "对话模式", "watch": "观看模式"}
+
+
+def _future_count(page):
+    """一页里「本版本不认识、但原样保留着」的条数（状态条与日志报数用）。"""
+    u = page.get("unrecognized") or {}
+    n = len(u.get("bindings") or {}) + len(u.get("page") or {})
+    for acts in (u.get("actions") or {}).values():
+        n += sum(1 for a in (acts or [])
+                 if str((a or {}).get("kind") or "key") not in KNOWN_KINDS)
+    return n
+
+
+def copy_plan(cfg, i, source, preset=None):
+    """算出「复制过来会是什么」，一个字节都不写。预览与执行共用这一份判定。
+
+    计划里区分两件事：`bindings` 是要生成的绑定，`native` 是**不生成**、
+    在本页保持出厂默认的源键（就是判定原则里的「硬件原生」那一半）。
+    """
+    if source == "page":
+        return _plan_from_page(cfg, i)
+    if source in COPY_PRESETS:
+        return _plan_from_preset(cfg, i, source, preset)
+    raise SchemeError("没有这个复制来源")
+
+
+def _plan_from_page(cfg, i):
+    """自定义页 → 自定义页：整份搬过去（bindings + 备注 + 图标 + 保留项）。"""
+    j = 1 - i
+    entry = json.loads(json.dumps(page_entry(cfg, j)))
+    src_name = clean_page_name(entry.get("name")) or DEFAULT_PAGE_NAMES[j]
+    # 源页还用着出厂名时不带过去：否则「自定义 1 复制到页 2」会得到一个叫
+    # 「自定义 12」的页。目标页留着自己的名字更合理。
+    name = (page_name(cfg, i) if src_name == DEFAULT_PAGE_NAMES[j]
+            else _unique_name(cfg, i, src_name))
+    icon, notes = None, []
+    icon_name = entry.get("icon") or ""
+    if icon_name:
+        try:
+            with open(icon_path(icon_name), "rb") as f:
+                icon = f.read()
+        except OSError:
+            notes.append("另一页的图标文件已丢失，本页改用默认图标")
+    # label 只放名字本身：说明页统一加「」包裹，这里再套一层会变成
+    # 「自定义页「白板模式」」这种叠字。
+    return {"source": "page", "label": page_name(cfg, j),
+            "name": name, "bindings": entry.get("bindings") or {},
+            "unrecognized": entry.get("unrecognized") or {},
+            "icon_keep": False, "icon": icon, "notes": notes, "native": []}
+
+
+def _plan_from_preset(cfg, i, source, preset):
+    """固定模式 → 自定义页：只搬「程序接管过」的那几条，其余留给原生。"""
+    if not isinstance(preset, dict):
+        raise SchemeError("固定模式的映射当前不可用，请从托盘的「按键说明」里操作")
+    # 走一遍正常规整：bridge 那边是现场拼的，这里保证落到配置里的一定合法。
+    bindings, _unused = _normalize_bindings(preset.get("bindings"), None, {})
+    covered = set(bindings)
+    return {"source": source, "label": COPY_PRESETS[source],
+            "name": page_name(cfg, i), "bindings": bindings,
+            "unrecognized": {}, "icon_keep": True, "icon": None,
+            "notes": list(preset.get("notes") or []),
+            # 「其余按键保持出厂默认」这句话按本次实际复制的内容现算：
+            # 语音关了麦克风就没有绑定，OK 设成「不处理」时也没有。
+            "native": [s["label"] for s in SOURCES if s["id"] not in covered]}
+
+
+def copy_page(cfg, i, source, preset=None):
+    """把 source 整页覆盖到第 i 页，返回（新配置, 给说明页的摘要）。
+
+    覆盖前照例写一份 config.bak.json；`enabled` 开关不复制 —— 那是
+    「本机现在想不想用它」的偏好，不是这一页的内容。
+    """
+    plan = copy_plan(cfg, i, source, preset)
+    old = page_entry(cfg, i)
+    backup_config()
+    page = {"name": plan["name"], "enabled": page_enabled(cfg, i),
+            "icon": old.get("icon") or "", "bindings": plan["bindings"]}
+    if not plan["icon_keep"]:
+        if plan["icon"]:
+            try:
+                page["icon"] = save_page_icon(i, plan["icon"])
+            except ValueError as e:
+                raise SchemeError("图标写入失败：%s" % (e,))
+        else:
+            page["icon"] = ""
+            remove_page_icon_files(i)
+    if plan["unrecognized"]:
+        page["unrecognized"] = plan["unrecognized"]
+    fresh = json.loads(json.dumps(cfg))
+    fresh["pages"][i] = page
+    fresh = save_config(fresh)
+    return fresh, {"source": plan["source"], "label": plan["label"],
+                   "name": page["name"], "count": len(plan["bindings"]),
+                   "old_count": len(old.get("bindings") or {}),
+                   "icon": bool(page.get("icon")), "icon_copied": not plan["icon_keep"],
+                   "notes": plan["notes"], "native": plan["native"],
+                   "future": _future_count(page),
+                   "cleared_future": _future_count(old)}
+
+
+def copy_preview(cfg, i, source, preset=None):
+    """给确认框用的预览：数量、逐条映射、保持原生的按键、降级说明。"""
+    plan = copy_plan(cfg, i, source, preset)
+    old = page_entry(cfg, i)
+    order = {s["id"]: n for n, s in enumerate(SOURCES)}
+    items = [{"source": SOURCE_BY_ID[sid]["label"],
+              "action": (b.get("label") or "")}
+             for sid, b in sorted(plan["bindings"].items(),
+                                  key=lambda kv: order.get(kv[0], 99))]
+    return {"source": plan["source"], "label": plan["label"],
+            "name": plan["name"], "old_name": page_name(cfg, i),
+            "count": len(plan["bindings"]), "old_count": len(old.get("bindings") or {}),
+            "items": items, "notes": plan["notes"], "native": plan["native"],
+            "icon": {"keep": plan["icon_keep"], "copy": bool(plan["icon"]),
+                     "old": bool(old.get("icon"))},
+            "future": _future_count({"unrecognized": plan["unrecognized"]}),
+            "cleared_future": _future_count(old)}
+
+
 def _migrate_win_combo(action):
     """老配置里「Ctrl+Win」的普通键盘动作自动转成语音输入。
 
@@ -1223,7 +1352,8 @@ class CaptureState:
 # ---------------- 本机控制服务 ----------------
 class ControlServer:
     def __init__(self, help_path, on_config_saved=None, on_event=None,
-                 on_set_mode=None, on_get_mode=None, port=0, token=None):
+                 on_set_mode=None, on_get_mode=None, on_preset_copy=None,
+                 port=0, token=None):
         self.help_path = help_path
         self.state = CaptureState()
         # token 可由调用方持久化传入：换成固定端口后，重启前后的说明页要能共用
@@ -1233,6 +1363,9 @@ class ControlServer:
         self.on_event = on_event or (lambda msg: None)
         self.on_set_mode = on_set_mode
         self.on_get_mode = on_get_mode
+        # 「从其他页复制」里固定模式那一半的内容由 bridge 现场生成
+        # （它才知道自己此刻在做什么，见 preset_copy_bindings）。
+        self.on_preset_copy = on_preset_copy
         # 说明页存活标记：页面打开/心跳时刷新，关闭时清掉。
         # 托盘双击看说明靠它判断「已经在浏览器里开着」，不再弹第二个标签。
         self.last_seen = 0.0
@@ -1378,6 +1511,15 @@ class ControlServer:
                     return None
                 return n - 1 if 1 <= n <= PAGE_COUNT else None
 
+            def _preset_of(self, source):
+                """复制来源为固定模式时，取 bridge 现场生成的映射；自定义页之间不涉及。"""
+                if source not in COPY_PRESETS:
+                    return None
+                if not owner.on_preset_copy:
+                    raise SchemeError("固定模式的映射当前不可用，"
+                                      "请从托盘的「按键说明」里打开这一页操作")
+                return owner.on_preset_copy(source)
+
             def _upload_icon(self):
                 i = self._page_arg()
                 if i is None:
@@ -1501,6 +1643,24 @@ class ControlServer:
                     self._json(200, {"ok": True, "scheme": scheme,
                                      "filename": scheme_filename(page_name(cfg, i))})
                     return
+                if path == "/api/page/copy/preview":
+                    # 只算不写：确认框要能说清「哪些过来、哪些留原生、哪些会丢」
+                    if not self._authorized():
+                        self._json(403, {"error": "forbidden"})
+                        return
+                    i = self._page_arg()
+                    if i is None:
+                        self._json(400, {"ok": False, "error": "页码无效"})
+                        return
+                    source = (parse_qs(urlsplit(self.path).query).get("from") or [""])[0]
+                    try:
+                        plan = copy_preview(load_config(), i, source,
+                                            self._preset_of(source))
+                    except SchemeError as e:
+                        self._json(400, {"ok": False, "error": str(e)})
+                        return
+                    self._json(200, {"ok": True, "plan": plan})
+                    return
                 if path == "/api/capture/result":
                     if not self._authorized():
                         self._json(403, {"error": "forbidden"})
@@ -1556,6 +1716,27 @@ class ControlServer:
                         owner.on_config_saved(cfg)
                     owner.on_event("自定义配置已保存")
                     self._json(200, {"ok": True, "config": cfg, "report": report})
+                elif path == "/api/page/copy":
+                    i = self._page_arg(payload)
+                    if i is None:
+                        self._json(400, {"ok": False, "error": "页码无效"})
+                        return
+                    source = str(payload.get("from") or "")
+                    cfg = load_config()
+                    snap = snapshot_page(cfg, i)     # 撤销用，和导入共用一套
+                    try:
+                        cfg, summary = copy_page(cfg, i, source,
+                                                 self._preset_of(source))
+                    except SchemeError as e:
+                        self._json(400, {"ok": False, "error": str(e)})
+                        return
+                    owner._undo[i] = snap
+                    if owner.on_config_saved:
+                        owner.on_config_saved(cfg)
+                    owner.on_event("由「%s」复制到页 %d：%d 条设置（覆盖原有 %d 条）"
+                                   % (summary["label"], i + 1, summary["count"],
+                                      summary["old_count"]))
+                    self._json(200, {"ok": True, "config": cfg, "summary": summary})
                 elif path == "/api/page/rename":
                     i = self._page_arg(payload)
                     if i is None:
@@ -1592,12 +1773,12 @@ class ControlServer:
                         return
                     snap = owner._undo.pop(i, None)
                     if not snap:
-                        self._json(400, {"ok": False, "error": "没有可撤销的导入"})
+                        self._json(400, {"ok": False, "error": "没有可撤销的覆盖操作"})
                         return
                     cfg = restore_page(load_config(), i, snap)
                     if owner.on_config_saved:
                         owner.on_config_saved(cfg)
-                    owner.on_event("撤销导入：页 %d 已恢复为导入前的设置" % (i + 1))
+                    owner.on_event("撤销：页 %d 已恢复为上一次覆盖前的设置" % (i + 1))
                     self._json(200, {"ok": True, "config": cfg})
                 elif path == "/api/capture/start":
                     source = payload.get("source")

@@ -578,6 +578,64 @@ def allowed_modes():
     return tuple(modes)
 
 
+def preset_copy_bindings(mode):
+    """把固定模式「此刻实际在做什么」转成自定义页能表达的动作（复制到本页用）。
+
+    唯一来源是 KEY_ACTIONS_BY_MODE —— 那张表就是这两种模式真正执行的东西。
+    另抄一份对照表，改了一边忘了另一边，就会变成「复制过来的和模式里实际跑的
+    不一样」，而这种错只有用户按下去才发现。表里表达不了的三处（麦克风、OK、
+    观看模式的上/下键）在下面单独补，降级点写进 notes，确认框会原样转述。
+    """
+    if CFG is None or mode not in ("edit", "watch"):
+        return None
+    out, notes = {}, []
+    by_vk = {s["code"]: s["id"] for s in custom_mode.SOURCES if s["channel"] == "vk"}
+
+    def put(src_id, action):
+        if src_id and action:
+            out[src_id] = {"actions": [action], "note": ""}
+
+    for vk, (kind, target, _text) in KEY_ACTIONS_BY_MODE.get(mode, {}).items():
+        if kind == "key":
+            act = custom_mode.normalize_action({"kind": "key", "mods": [], "vk": target})
+        elif kind == "chord":
+            act = custom_mode.normalize_action(
+                {"kind": "key", "mods": list(target[0]), "vk": target[1]})
+        elif kind == "right_click":
+            act = custom_mode.normalize_action({"kind": "button", "button": "right"})
+        else:
+            act = None
+        put(by_vk.get(vk), act)
+
+    # 观看模式的上/下键不进映射表（钩子里的特殊行为）。复制后变成普通滚轮动作，
+    # 语义一致：都是一格一格滚。
+    if mode == "watch":
+        for vk, delta in ((VK_UP, WHEEL_DELTA), (VK_DOWN, -WHEEL_DELTA)):
+            put(by_vk.get(vk),
+                custom_mode.normalize_action({"kind": "wheel", "delta": delta}))
+
+    # 麦克风：两种模式都是「再按一次结束」的语音输入，快捷键由输入法定（默认 Ctrl+Win）。
+    if CFG.voice:
+        put("consumer:0xCF", custom_mode.normalize_action(
+            {"kind": "voice", "mods": [custom_mode.VK_CONTROL],
+             "vk": custom_mode.VK_LWIN}))
+    else:
+        notes.append("语音输入已关闭（--no-voice），麦克风键没有可复制的内容")
+
+    # OK 键：固定模式里是 Alt+Tab 状态机（按住不放能选窗口），自定义页只能注入一次。
+    if CFG.ok_mode == "alt-tab":
+        put("consumer:0x41", custom_mode.normalize_action(
+            {"kind": "key", "mods": [custom_mode.VK_MENU], "vk": VK_TAB}))
+        notes.append("OK 键只复制为「按一次 Alt+Tab」：固定模式里按住不放能选窗口，"
+                     "自定义页没有那个浮窗")
+    elif CFG.ok_mode == "enter":
+        put("consumer:0x41", custom_mode.normalize_action(
+            {"kind": "key", "mods": [], "vk": VK_RETURN}))
+    else:
+        notes.append("OK 键当前设为「不处理」，没有可复制的内容")
+    return {"bindings": out, "notes": notes}
+
+
 # 上次所处的模式单独存一个文件：config.json 是说明页整体覆盖保存的，
 # 混进去容易在保存配置时被冲掉；模式属于运行时状态，分开更稳。
 STATE_PATH = os.path.join(custom_mode.CONFIG_DIR, "state.json")
@@ -2495,6 +2553,7 @@ def ensure_help_server():
     CONTROL = custom_mode.ControlServer(
         help_path, on_config_saved=apply_custom_config, on_event=log,
         on_set_mode=set_mode_from_help, on_get_mode=lambda: KEY_MODE,
+        on_preset_copy=preset_copy_bindings,
         port=HELP_PORT, token=help_token())
     CONTROL.start()
     if CONTROL.port_note:
