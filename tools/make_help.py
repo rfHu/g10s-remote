@@ -424,6 +424,18 @@ TPL = """<!DOCTYPE html>
   .custom-card .note::placeholder { color:#9aa1a9; }
   .custom-card.readonly .d { color:#9aa1a9; font-size:11.5px; margin-top:6px; }
   .custom-card.readonly .k::after { content:"（不可改）"; color:#9aa1a9; font-weight:400; }
+  /* 来自更新版本的设置：本版本不认识，只保留不执行。标灰 + 一句说明，
+     不隐藏 —— 用户得看得见「这里有一条在等升级」，才敢去升级。 */
+  .custom-card.future { background:#fbfcfd; border-color:#d6dae0; border-style:dashed; }
+  .custom-card.future .combo { border-color:#d6dae0; background:#f6f7f9; color:#8b949e; }
+  .custom-card.future .future-note { color:#8b949e; font-size:11.5px; line-height:1.5;
+                                     margin-top:6px; }
+  .custom-card.future .k::after { content:"（更高版本）"; color:#9aa1a9; font-weight:400; }
+  /* 认不出源键的条目在遥控器图上没有位置，只能放在页头说一句 */
+  .future-bar { max-width:860px; margin:10px auto 0; padding:8px 12px;
+                border:1px dashed #d6dae0; border-radius:9px; background:#fbfcfd;
+                color:#6b7280; font-size:12.5px; line-height:1.55; }
+  .future-bar[hidden] { display:none; }
   /* 原生键：弱化，但仍走同一套连线体系 */
   .card.off { background:#fbfcfd; }
   .card.off .v { color:#9aa1a9; font-weight:600; }
@@ -791,6 +803,7 @@ window.G10S_CUSTOM_LAYOUT = {{CUSTOM_LAYOUT}};
 window.G10S_DEFAULTS = {{CUSTOM_DEFAULTS}};
 window.G10S_READONLY = {{CUSTOM_READONLY}};
 window.G10S_PAGE_COUNT = {{PAGE_COUNT}};
+window.G10S_PLATFORM = "{{PLATFORM}}";
 window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
 </script>
 <script>
@@ -1114,6 +1127,47 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
   }
   var customReady = !!window.G10S_TOKEN &&
                     window.G10S_TOKEN.indexOf('{{') !== 0;
+
+  // 页面级 unrecognized：本版本不认识的条目。它不是 bindings 的一部分 ——
+  // autoSave 用 Object.assign 合并页面时原样带回，放进 bindings 会被整份覆盖掉。
+  function futureOf(cfg, i) {
+    var page = (cfg && cfg.pages && cfg.pages[i]) || {};
+    var u = page.unrecognized || {};
+    return {bindings: u.bindings || {}, actions: u.actions || {}, page: u.page || {}};
+  }
+  function sourceLabel(id) {
+    var hit = (window.G10S_SOURCES || []).filter(function (s) { return s.id === id; })[0];
+    return hit ? hit.label : id;
+  }
+  // 保存/导入后的统计尾巴：静默即损坏，保留了几条、丢了几条都要让用户看见数字。
+  function reportTail(rep) {
+    if (!rep) return '';
+    var bits = [];
+    if (rep.future) bits.push(rep.future + ' 条来自更新版本，不生效但已原样保留');
+    if (rep.replaced) bits.push(rep.replaced + ' 条随该按键的编辑一并丢弃');
+    if (rep.dropped) bits.push(rep.dropped + ' 条无法识别，已丢弃');
+    return bits.length ? '（' + bits.join('；') + '）' : '';
+  }
+  // 页头那句常驻提示：认不出源键的条目在遥控器图上没有位置，只能这样交代。
+  function renderFutureNote(i, cfg) {
+    var el = document.getElementById('futureNote' + (i + 1));
+    if (!el) return;
+    var f = futureOf(cfg, i);
+    var ids = Object.keys(f.bindings);
+    var cards = Object.keys(f.actions).length;
+    var extra = Object.keys(f.page).length;
+    var parts = [];
+    if (ids.length) {
+      parts.push('本页有 ' + ids.length + ' 条设置来自更新版本的 G10S-Remote（' +
+                 ids.map(sourceLabel).join('、') + '），本版本不认识这几个按键，不会执行，' +
+                 '已原样保留，导出时会一起带走。');
+    }
+    if (cards) parts.push('另有 ' + cards + ' 个按键上的设置本版本不生效，卡片已标为虚线。');
+    if (extra) parts.push('还有 ' + extra + ' 项高级设置本版本不支持，已原样保留。');
+    el.textContent = parts.join('');
+    el.hidden = !parts.length;
+  }
+
   // 说明页唯一性 + 退出联动：每 1.5 秒向本机服务报一次到；连续两次收不到回应
   // 就认定桥接程序已退出，铺一层灰色遮罩盖住整页，由用户自己关。
   // 不要在这里自动 window.close()：标签没有历史记录时脚本能关成功（实测本页
@@ -1214,6 +1268,7 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
     [els.left, els.right].forEach(function (side) { side.innerHTML = ''; });
     var page = (cfg.pages && cfg.pages[i]) || {};
     var bindings = page.bindings || {};
+    var future = futureOf(cfg, i);
     var seenKeys = {};
     (window.G10S_SOURCES || []).forEach(function (s) {
       var layout = (window.G10S_CUSTOM_LAYOUT || {})[s.id];
@@ -1229,12 +1284,17 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
       });
       var combAct = keyAct || voiceAct;   // 捕获按钮上显示的那一个（语音也是它）
       var isVoice = !!voiceAct;
+      // 这条绑定里带着本版本不认识的动作：标灰、在卡片里说清楚，但不禁用 ——
+      // 用户想改就能改，改了这一条未知动作随之作废（保存结果会报条数）。
+      var isFuture = !!future.actions[s.id];
       var card = document.createElement('div');
-      card.className = 'card custom-card' + ((combAct || mouseAct) ? '' : ' default');
+      card.className = 'card custom-card' + ((combAct || mouseAct) ? '' : ' default') +
+                       (isFuture ? ' future' : '');
       card.dataset.id = s.id;
       card.dataset.key = layout.key;
       card.dataset.pos = layout.pos;
       card.dataset.kind = (combAct || mouseAct) ? 'on' : 'off';
+      card.dataset.future = isFuture ? '1' : '';
       card.dataset.voice = isVoice ? '1' : '';
       card.dataset.mouseKind = mouseAct ? mouseAct.kind : '';
       card.dataset.delta = mouseAct && mouseAct.kind === 'wheel' ? mouseAct.delta : '';
@@ -1264,7 +1324,8 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
       btn.className = 'combo' + (combAct ? ' set' : '');
       btn.dataset.vk = combAct ? combAct.vk : '';
       btn.dataset.mods = JSON.stringify(combAct ? (combAct.mods || []) : []);
-      btn.textContent = combAct ? (combAct.label || combAct.vk) : '点击捕获快捷键';
+      btn.textContent = combAct ? (combAct.label || combAct.vk)
+                                : (isFuture ? '本版本不生效' : '点击捕获快捷键');
       var mouseSel = document.createElement('select');
       mouseSel.className = 'mouse-sel' + ((mouseAct || isVoice) ? ' active' : '');
       mouseSel.setAttribute('aria-label', '动作类型');
@@ -1335,6 +1396,13 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
       });
       actions.appendChild(capRow); actions.appendChild(note);
       card.appendChild(actions);
+      if (isFuture) {
+        var fnote = document.createElement('div');
+        fnote.className = 'future-note';
+        fnote.textContent = '这一条里有更新版本的设置，本版本不生效；' +
+                            '重新设置这个按键会把它们丢掉。';
+        card.appendChild(fnote);
+      }
       btn.addEventListener('click', function () { startCapture(i, s.id, btn, card); });
       btn.title = isVoice ? VOICE_TIP : '点击后按键盘上的快捷键';
       (layout.side === 'right' ? els.right : els.left).appendChild(card);
@@ -1403,8 +1471,9 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
     base.schema = 2;
     api('/api/config', 'POST', { config: base }).then(function (r) {
       fullCfg = r.config;
-      cstatus(i, msg || '已自动保存');
+      cstatus(i, (msg || '已自动保存') + reportTail(r.report));
       refreshModeButtons();
+      renderFutureNote(i, r.config);
     }).catch(function (e) { cstatus(i, '自动保存失败：' + e.message, true); });
   }
 
@@ -1666,6 +1735,25 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
     if (rawName && rawName === (pageNames[1 - i] || '')) {
       lines.push('⚠ 与「' + pageNames[1 - i] + '」重名，导入后自动改为「' + name + '」');
     }
+    // 本版本不认识的条目：覆盖之前就说清楚，别等导入完才发现有几条是虚线的
+    var KNOWN_KINDS = {key: 1, wheel: 1, button: 1, voice: 1};
+    var futureActions = 0, futureSources = 0;
+    Object.keys(newB).forEach(function (k) {
+      if (!(window.G10S_SOURCES || []).some(function (s) { return s.id === k; })) {
+        futureSources++;
+        return;
+      }
+      var acts = (newB[k] && newB[k].actions) || [];
+      acts.forEach(function (a) { if (!KNOWN_KINDS[a.kind || 'key']) futureActions++; });
+    });
+    if (futureActions || futureSources) {
+      lines.push('⚠ 其中 ' + (futureActions + futureSources) +
+                 ' 条来自更新版本，本版本不生效；会原样保留，导出时一起带走');
+    }
+    var plat = String(doc.platform || '');
+    if (plat && plat !== (window.G10S_PLATFORM || 'windows')) {
+      lines.push('⚠ 这份方案是在 ' + plat + ' 上导出的，按键码可能需要手动核对');
+    }
     lines.push('');
     lines.push('原设置会备份到 config.bak.json，导入后还能点「撤销」还原。继续？');
     return lines.join(LF);
@@ -1679,6 +1767,7 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
     makeCards(i, cfg);
     refreshIconThumb(i);
     applyNames(cfg);
+    renderFutureNote(i, cfg);
     var sec = document.getElementById('p' + (i + 4));
     if (sec && sec.classList.contains('on')) refresh();   // 只有当前页可见时才排线
   }
@@ -1723,6 +1812,8 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
         var s = j.summary || {};
         var msg = '已导入「' + (s.name || '') + '」：' + (s.count || 0) + ' 条设置';
         if (s.note) msg += '（' + s.note + '）';
+        if (s.platform_note) msg += '（' + s.platform_note + '）';
+        msg += reportTail({future: s.future, replaced: s.replaced, dropped: s.dropped});
         if (!pageEls[i].toggle.checked) msg += '。本页开关仍是关闭，要生效请打开开关';
         cstatusLink(i, msg, '撤销此次导入', function () { undoImport(i); });
       });
@@ -1827,6 +1918,7 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
         pageEls[i].toggle.checked = !!page.enabled;
         makeCards(i, r.config);
         refreshIconThumb(i);
+        renderFutureNote(i, r.config);
       }
       applyNames(r.config);
     }).catch(function (e) { cstatus(0, '读取配置失败：' + e.message, true); });
@@ -1878,6 +1970,7 @@ CUSTOM_SECTION_TPL = """  <section id="p%(sec)d">
         <input type="file" accept="image/png,image/jpeg,image/x-icon,.ico" hidden id="pageIconFile%(n)d">
       </div>
     </div>
+    <div class="future-bar" id="futureNote%(n)d" hidden></div>
     <div class="stage custom-stage" data-mode="custom%(n)d">
       <div class="side left" id="custom%(n)dLeft" data-gap="20"></div>
       <div class="remote-frame">
@@ -1904,6 +1997,7 @@ def main():
             .replace("{{ICON_DIALOG}}", data_uri(ICON_DIALOG, "image/png"))
             .replace("{{ICON_WATCH}}", data_uri(ICON_WATCH, "image/png"))
             .replace("{{PAGE_COUNT}}", "2")
+            .replace("{{PLATFORM}}", custom_mode.PLATFORM_NAME)
             # 两个页面的整段 HTML 必须先注入：里面还带着 {{ICON_CUSTOMn}} / {{REMOTE}}
             # / {{ANCHORS}}，这些要留给后面的替换统一处理。
             .replace("{{CUSTOM_SECTIONS}}", build_custom_sections())

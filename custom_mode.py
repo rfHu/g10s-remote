@@ -10,6 +10,7 @@ import json
 import os
 import secrets
 import struct
+import sys
 import tempfile
 import threading
 import time
@@ -338,6 +339,19 @@ SCHEME_ICON_BUDGET = 800 * 1024          # 导出文件的图标预算，超了�
 BACKUP_PATH = os.path.join(CONFIG_DIR, "config.bak.json")
 BAD_FILENAME_CHARS = '\\/:*?"<>|'
 
+# 平台：文件里写规范名（不写 sys.platform 的原值），文件名里只用短后缀。
+# 只记录、只提示，**不作为拒绝理由** —— 导入方案的意图是「恢复这份设置」，
+# 平台不同也不该把转换责任推给用户。
+PLATFORM_NAME = {"win32": "windows", "darwin": "macos"}.get(sys.platform, sys.platform)
+PLATFORM_TAG = {"windows": "win", "macos": "mac"}.get(PLATFORM_NAME, PLATFORM_NAME)
+
+# 本版本认识的动作类型。加一种 kind 时改这一行就够，不用动版本号。
+KNOWN_KINDS = ("key", "wheel", "button", "voice")
+# 页面里本版本认识的字段。新增页面级字段（例如将来的 page.pointer）必须加进这里，
+# 否则旧版重建页面时会把它清掉 —— 认不出的字段会进 unrecognized.page 保住，
+# 但「认得却忘了加」的那种没人能救。
+KNOWN_PAGE_KEYS = {"name", "enabled", "icon", "bindings", "unrecognized"}
+
 
 class SchemeError(ValueError):
     """文案直接展示给用户，不做二次包装。"""
@@ -539,17 +553,39 @@ def _scheme_action(action):
 
 
 def export_scheme(cfg, i):
+    """把第 i 页写成方案文件。**本版本不认识的东西也一起带走** ——
+    导出是「用户主动备份」的动作，静默少带几条等于备份本身不可信。"""
+    page = page_entry(cfg, i)
+    carried = page.get("unrecognized") if isinstance(page.get("unrecognized"), dict) else {}
+    keep_b = carried.get("bindings") if isinstance(carried.get("bindings"), dict) else {}
+    keep_a = carried.get("actions") if isinstance(carried.get("actions"), dict) else {}
     bindings = {}
-    for src_id, entry in (page_entry(cfg, i).get("bindings") or {}).items():
+    for src_id, entry in (page.get("bindings") or {}).items():
         actions = [a for a in (_scheme_action(x) for x in (entry.get("actions") or [])) if a]
+        for x in keep_a.get(src_id) or []:
+            if _raw_kind(x) in KNOWN_KINDS:
+                continue                       # 认识的已经在上面那条路径里了
+            safe = _json_safe(x)
+            if safe is not None:
+                actions.append(safe)
         if not actions:
             continue
+        bindings[src_id] = {"actions": actions,
+                            "note": str(entry.get("note") or "")[:80]}
+    for src_id, entry in keep_b.items():
+        # 不认识的源键：整条带出去，动作能规范的规范，不能的原样
+        raw_actions = entry.get("actions")
+        if not isinstance(raw_actions, list):
+            raw_actions = [{"kind": "key", "mods": entry.get("mods"),
+                            "vk": entry.get("vk", 0)}]
+        actions = _canon_list(raw_actions)
         bindings[src_id] = {"actions": actions,
                             "note": str(entry.get("note") or "")[:80]}
     return {"format": SCHEME_FORMAT,
             "format_version": SCHEME_VERSION,
             "app_version": app_version(),
             "exported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "platform": PLATFORM_NAME,
             "name": page_name(cfg, i),
             "icon": icon_embed(cfg, i),
             "bindings": bindings}
@@ -559,7 +595,9 @@ def scheme_filename(name):
     safe = "".join("_" if (ch in BAD_FILENAME_CHARS or not ch.isprintable()) else ch
                    for ch in (name or ""))
     safe = safe.strip().strip(".")[:40] or "G10S 方案"
-    return safe + ".g10s.json"
+    # 带上平台：同一份「白板模式」在 Windows 与将来的 Mac 上不是一个东西
+    # （vk 码、滚轮单位都不同），两个文件躺在同一个下载目录里要一眼分得开。
+    return "%s-%s.g10s.json" % (safe, PLATFORM_TAG)
 
 
 def _unique_name(cfg, i, name):
@@ -632,12 +670,24 @@ def import_scheme(cfg, i, raw):
         raise SchemeError("这个方案来自更新的版本，请先升级程序")
 
     name = _unique_name(cfg, i, clean_page_name(doc.get("name")) or "导入的方案")
-    bindings = _normalize_bindings(doc.get("bindings"))
+    report = {}
+    bindings, unrecognized = _normalize_bindings(doc.get("bindings"), None, report)
     icon_bytes, icon_note = _decode_scheme_icon(doc.get("icon"))
+    # 平台只提示、不拒绝：导入的意图是「恢复这份设置」，平台不同也由程序尽力导入，
+    # 绝不把转换责任推给用户（规范 8.1）。
+    from_platform = str(doc.get("platform") or "").strip()
+    platform_note = None
+    if from_platform and from_platform != PLATFORM_NAME:
+        platform_note = ("这份方案是在 %s 上导出的，按键码按 %s 原样导入，可能需要手动核对"
+                         % (from_platform, PLATFORM_NAME))
 
     # 写入是原子的：先在内存里拼好，图标先落盘，最后 save_config 一次写。
     backup_config()
-    page = {"name": name, "enabled": page_enabled(cfg, i), "icon": "", "bindings": bindings}
+    page = {"name": name, "enabled": page_enabled(cfg, i), "icon": "",
+            "bindings": bindings}
+    kept = {k: v for k, v in unrecognized.items() if v}
+    if kept:
+        page["unrecognized"] = kept
     if icon_bytes:
         try:
             page["icon"] = save_page_icon(i, icon_bytes)
@@ -649,7 +699,12 @@ def import_scheme(cfg, i, raw):
     fresh["pages"][i] = page
     fresh = save_config(fresh)
     return fresh, {"name": name, "count": len(bindings),
-                   "icon": bool(page["icon"]), "note": icon_note}
+                   "icon": bool(page["icon"]), "note": icon_note,
+                   "platform": from_platform or PLATFORM_NAME,
+                   "platform_note": platform_note,
+                   "future": report.get("future", 0),
+                   "dropped": report.get("dropped", 0),
+                   "replaced": report.get("replaced", 0)}
 
 
 def snapshot_page(cfg, i):
@@ -698,11 +753,151 @@ def _migrate_win_combo(action):
     return normalize_action({"kind": "voice", "mods": [VK_CONTROL], "vk": VK_LWIN}) or action
 
 
-def normalize_config(raw):
+# ---------------- 兼容：认识 / 不认识 ----------------
+# 三条规则（依据 docs/方案文件格式规范.md 第 6、7、10 节）：
+#   ① 本版本认识的条目照常规整，进执行视图；
+#   ② 根本不认识的（新 kind / 新源键）一条都不许丢，原样存进**页面级**
+#      `unrecognized` 字段 —— 放进 bindings 会被说明页保存时整份覆盖掉；
+#   ③ 用户改过的那条绑定以用户意图为准，未知动作随之作废，但要在状态条说清。
+#
+# 为什么 `unrecognized.actions` 存的是**整条动作列表**而不只是未知那几条：
+# 判断「用户改没改」需要一份可以比较的「上一轮认识的形态」。只存未知条目就分不清
+# 「说明页把未知动作重建掉了」和「用户真的删了它」。
+
+
+def _json_safe(obj):
+    """深拷贝并确认能写进 JSON；写不进去的当坏数据返回 None。"""
+    try:
+        return json.loads(json.dumps(obj, ensure_ascii=False))
+    except (TypeError, ValueError):
+        return None
+
+
+def _raw_kind(raw):
+    """原始条目声称的动作类型；不是字典返回空串（按坏数据处理）。"""
+    if not isinstance(raw, dict):
+        return ""
+    return str(raw.get("kind") or "key")
+
+
+def _action_sig(action):
+    """比较用的规范形：只留决定行为/显示的字段，去掉 label 等派生值。"""
+    kind = action.get("kind")
+    mods = tuple(action.get("mods") or [])
+    if kind in ("key", "voice"):
+        return (kind, mods, int(action.get("vk") or 0))
+    if kind == "wheel":
+        return (kind, mods, 120 if int(action.get("delta") or 0) > 0 else -120)
+    if kind == "button":
+        return (kind, mods, str(action.get("button") or ""))
+    return None
+
+
+def _known_actions(raw_actions):
+    """原始列表里本版本认识的那些（已规范化、已迁移，带 label）。"""
+    out = []
+    for raw in raw_actions or []:
+        if _raw_kind(raw) not in KNOWN_KINDS:
+            continue
+        action = normalize_action(raw)
+        if action:
+            out.append(_migrate_win_combo(action))
+    return out
+
+
+def _canon_action(raw):
+    """要原样存下来的单条动作：认识的按文件格式规范化，不认识的留原样。"""
+    kind = _raw_kind(raw)
+    if not kind:
+        return None
+    if kind in KNOWN_KINDS:
+        action = _migrate_win_combo(normalize_action(raw))
+        return _scheme_action(action) if action else None
+    return _json_safe(raw)
+
+
+def _canon_list(items):
+    return [v for v in (_canon_action(x) for x in (items or [])) if v is not None]
+
+
+def _has_future(items):
+    return any(_raw_kind(x) not in KNOWN_KINDS for x in (items or []))
+
+
+def _merge_actions(raw_actions, carried):
+    """一条绑定 -> (执行用动作, 要原样保留的原始列表 | None, 统计)。
+
+    carried 是上一轮保存时这条绑定的完整原始列表（可能含未知动作）。
+    判据是「本版本认识的那部分，两次是否一致」：
+    - 一致 → 说明页没有动这一条（它提交的动作只可能包含自己渲染得出的 kind），
+      把未知动作原样带回；
+    - 不一致 → 用户改了这一条，以用户意图为准，未知动作作废（计入 replaced，
+      不静默：调用方会把条数报给用户）。
+    """
+    raw_actions = list(raw_actions or [])
+    future = [x for x in raw_actions
+              if isinstance(x, dict) and _raw_kind(x) not in KNOWN_KINDS]
+    incoming = _known_actions(raw_actions)
+    stats = {"dropped": len(raw_actions) - len(incoming) - len(future), "replaced": 0}
+
+    if isinstance(carried, list) and carried:
+        carried_known = _known_actions(carried)
+        if [_action_sig(a) for a in incoming] == [_action_sig(a) for a in carried_known]:
+            if future:
+                # 本次提交里就带着未知动作（手改过配置文件）：以本次为准
+                keep = _canon_list(raw_actions)
+            else:
+                keep = _canon_list(carried)
+                incoming = carried_known     # 执行顺序也跟着上一轮
+            return incoming, keep, stats
+        stats["replaced"] = len([x for x in carried
+                                 if _raw_kind(x) not in KNOWN_KINDS])
+    return incoming, _canon_list(raw_actions), stats
+
+
+def _normalize_page(i, src, report=None):
+    """一页的规整入口：白名单重建 + unrecognized 透传。"""
+    src = dict(src)                 # 下面会往里补 carried 的字段，不改调用方的对象
+    page = default_page(i)
+    carried = src.get("unrecognized") if isinstance(src.get("unrecognized"), dict) else {}
+    # 页面级字段也是白名单重建的，认不出的照样会消失（下一版新增 page.pointer
+    # 这类字段时就会踩到）。先搬回来，认得的由下面各自处理，认不得的再存回去。
+    kept_page = carried.get("page") if isinstance(carried.get("page"), dict) else {}
+    extra = {}
+    for key, value in kept_page.items():
+        if key not in src:
+            src[key] = value
+    page["name"] = clean_page_name(src.get("name")) or DEFAULT_PAGE_NAMES[i]
+    page["enabled"] = bool(src.get("enabled", False))
+    page["icon"] = clean_icon_name(src.get("icon"))
+    for key, value in src.items():
+        if key in KNOWN_PAGE_KEYS:
+            continue
+        safe = _json_safe(value)
+        if safe is not None:
+            extra[key] = safe
+    bindings, unrecognized = _normalize_bindings(
+        src.get("bindings"), src.get("unrecognized"), report)
+    page["bindings"] = bindings
+    if extra:
+        unrecognized["page"] = extra
+        if isinstance(report, dict):
+            report["future"] = report.get("future", 0) + len(extra)
+    # 空字段比没有这个字段更糟：像「有这个能力」，所以空着就不写。
+    kept = {k: v for k, v in unrecognized.items() if v}
+    if kept:
+        page["unrecognized"] = kept
+    return page
+
+
+def normalize_config(raw, report=None):
     """只保留合法源键与合法目标，坏数据不会让程序启动时炸掉。
 
     schema 1（v0.0.7 及以前）是扁平的 custom_enabled + bindings，读到就整份
     挪进页面 1，页面 2 保持空白且关闭 —— 升级后行为与旧版完全一致。
+
+    不认识的条目**不丢**（见上面的三条规则）。传 report 字典进来会填上四项计数：
+    future / source_unknown / dropped / replaced，供状态条告诉用户发生了什么。
     """
     cfg = default_config()
     if not isinstance(raw, dict):
@@ -714,14 +909,11 @@ def normalize_config(raw):
     if isinstance(pages_raw, list) and pages_raw:
         for i in range(PAGE_COUNT):
             src = pages_raw[i] if i < len(pages_raw) and isinstance(pages_raw[i], dict) else {}
-            page = cfg["pages"][i]
-            page["name"] = clean_page_name(src.get("name")) or DEFAULT_PAGE_NAMES[i]
-            page["enabled"] = bool(src.get("enabled", False))
-            page["icon"] = clean_icon_name(src.get("icon"))
-            page["bindings"] = _normalize_bindings(src.get("bindings"))
+            cfg["pages"][i] = _normalize_page(i, src, report)
     else:
         # schema 1 迁移：custom_enabled 缺字段时旧版按「开」处理，这里保持一致
-        cfg["pages"][0]["bindings"] = _normalize_bindings(raw.get("bindings"))
+        cfg["pages"][0]["bindings"] = _normalize_bindings(
+            raw.get("bindings"), None, report)[0]
         cfg["pages"][0]["enabled"] = bool(raw.get("custom_enabled", True))
     # 手改过配置文件导致重名时，第二页让位；仍相同就让第一页回默认名。
     if cfg["pages"][0]["name"] == cfg["pages"][1]["name"]:
@@ -731,39 +923,87 @@ def normalize_config(raw):
     return cfg
 
 
-def _normalize_bindings(raw_bindings):
-    """一张 bindings 表 -> 规整后的 bindings 表；两页共用同一套规则。"""
-    bindings = {}
-    if isinstance(raw_bindings, dict):
-        for src_id, entry in raw_bindings.items():
-            if src_id not in SOURCE_BY_ID or not isinstance(entry, dict):
-                continue
-            raw_actions = entry.get("actions")
-            if isinstance(raw_actions, list):
-                actions = [a for a in (normalize_action(x) for x in raw_actions) if a]
+def _normalize_bindings(raw_bindings, carried=None, report=None):
+    """一张 bindings 表 -> (执行视图, 原样保留部分)。
+
+    第二个返回值的形状就是页面级 `unrecognized` 字段：
+        {"bindings": {未知源键: 原始 entry},
+         "actions":  {已知源键: 完整原始动作列表}}
+    两个字典都为空时调用方不写这个字段。
+
+    carried 是上一轮留下的 `unrecognized`（判断「用户改没改」要用）；
+    report 是可选的计数字典，累加不覆盖。
+    """
+    report = report if isinstance(report, dict) else {}
+    bindings, keep_bindings, keep_actions = {}, {}, {}
+    carry_actions, carry_bindings = {}, {}
+    if isinstance(carried, dict):
+        if isinstance(carried.get("actions"), dict):
+            carry_actions = {k: v for k, v in carried["actions"].items()
+                             if isinstance(v, list)}
+        if isinstance(carried.get("bindings"), dict):
+            carry_bindings = {k: v for k, v in carried["bindings"].items()
+                              if isinstance(v, dict)}
+    raw = dict(raw_bindings) if isinstance(raw_bindings, dict) else {}
+    # 规则①自愈：上一轮不认识的源键，这一轮可能已经认识了，先放回输入
+    for src_id, entry in carry_bindings.items():
+        if src_id not in raw:
+            raw[src_id] = entry
+
+    dropped = replaced = 0
+    # 只出现在 carried 里的源键也要走一遍：一条绑定如果**全部动作都不认识**，
+    # 说明页根本渲染不出它，提交时这个源键会整个消失 —— 那不等于用户删了它。
+    # 交给 _merge_actions 按「认识的那部分变了没」去判（见那里的说明）。
+    order = list(raw.keys()) + [k for k in carry_actions if k not in raw]
+    for src_id in order:
+        entry = raw.get(src_id)
+        present = isinstance(entry, dict)
+        if entry is not None and not present:
+            dropped += 1
+            continue
+        if present and src_id not in SOURCE_BY_ID:
+            # 根本不认识这颗键：整条原样留着，不执行也不删
+            kept = _json_safe(entry)
+            if kept is None:
+                dropped += 1
             else:
+                keep_bindings[src_id] = kept
+            continue
+        raw_actions = []
+        if present:
+            raw_actions = entry.get("actions")
+            if not isinstance(raw_actions, list):
                 # 旧配置只有 mods + vk，按键盘动作迁移，已有的 Ctrl+Win 等不会丢。
-                legacy = normalize_action({"kind": "key",
-                                           "mods": entry.get("mods"),
-                                           "vk": entry.get("vk", 0)})
-                actions = [legacy] if legacy else []
-            actions = [a for a in (_migrate_win_combo(x) for x in actions) if a]
-            if not actions:
-                continue
-            note = entry.get("note")
-            # hold 字段（v0.0.5 的「保持按下」）从 v0.0.6 起彻底不再支持：
-            # 读到即丢弃，不报错、也不写回配置文件的其他内容。
-            binding = {
-                "actions": actions,
-                "label": " / ".join(a["label"] for a in actions),
-                "note": str(note)[:80] if note is not None else "",
-            }
-            key_action = next((a for a in actions if a["kind"] == "key"), None)
-            if key_action:   # 兼容还读 mods/vk 的旧代码与日志
-                binding["mods"] = key_action["mods"]
-                binding["vk"] = key_action["vk"]
-            bindings[src_id] = binding
-    return bindings
+                raw_actions = [{"kind": "key", "mods": entry.get("mods"),
+                                "vk": entry.get("vk", 0)}]
+        actions, keep, stats = _merge_actions(raw_actions, carry_actions.get(src_id))
+        dropped += stats["dropped"]
+        replaced += stats["replaced"]
+        if keep is not None and _has_future(keep):
+            keep_actions[src_id] = keep
+        if not actions:
+            continue
+        note = (entry or {}).get("note")
+        # hold 字段（v0.0.5 的「保持按下」）从 v0.0.6 起彻底不再支持：
+        # 读到即丢弃，不报错、也不写回配置文件的其他内容。
+        binding = {
+            "actions": actions,
+            "label": " / ".join(a["label"] for a in actions),
+            "note": str(note)[:80] if note is not None else "",
+        }
+        key_action = next((a for a in actions if a["kind"] == "key"), None)
+        if key_action:   # 兼容还读 mods/vk 的旧代码与日志
+            binding["mods"] = key_action["mods"]
+            binding["vk"] = key_action["vk"]
+        bindings[src_id] = binding
+
+    report["future"] = report.get("future", 0) + len(keep_bindings) + sum(
+        len([x for x in v if _raw_kind(x) not in KNOWN_KINDS])
+        for v in keep_actions.values())
+    report["source_unknown"] = report.get("source_unknown", 0) + len(keep_bindings)
+    report["dropped"] = report.get("dropped", 0) + dropped
+    report["replaced"] = report.get("replaced", 0) + replaced
+    return bindings, {"bindings": keep_bindings, "actions": keep_actions}
 
 
 def load_config():
@@ -788,8 +1028,8 @@ def load_raw():
         return {}
 
 
-def save_config(cfg):
-    cfg = normalize_config(cfg)
+def save_config(cfg, report=None):
+    cfg = normalize_config(cfg, report)
     os.makedirs(CONFIG_DIR, exist_ok=True)
     tmp = CONFIG_PATH + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -1298,17 +1538,24 @@ class ControlServer:
                     owner._undo[i] = snap
                     if owner.on_config_saved:
                         owner.on_config_saved(cfg)
-                    owner.on_event("导入方案「%s」到页 %d：%d 个按键"
-                                   % (summary["name"], i + 1, summary["count"]))
+                    owner.on_event("导入方案「%s」到页 %d：%d 个按键（来自 %s，"
+                                   "保留 %d 条更高版本设置，丢弃 %d 条）"
+                                   % (summary["name"], i + 1, summary["count"],
+                                      summary.get("platform") or "未知平台",
+                                      summary.get("future", 0),
+                                      summary.get("dropped", 0)))
                     self._json(200, {"ok": True, "config": cfg, "summary": summary})
                     return
                 payload = self._body()
                 if path == "/api/config":
-                    cfg = save_config(payload.get("config", payload))
+                    # 规整时统计「保留了几条来自更高版本的设置、丢了几条坏数据」，
+                    # 让说明页能在状态条上说清楚 —— 静默即损坏。
+                    report = {}
+                    cfg = save_config(payload.get("config", payload), report)
                     if owner.on_config_saved:
                         owner.on_config_saved(cfg)
                     owner.on_event("自定义配置已保存")
-                    self._json(200, {"ok": True, "config": cfg})
+                    self._json(200, {"ok": True, "config": cfg, "report": report})
                 elif path == "/api/page/rename":
                     i = self._page_arg(payload)
                     if i is None:

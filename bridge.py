@@ -3112,6 +3112,19 @@ def main():
             % (custom_mode.page_name(CUSTOM_CFG, _i),
                "开" if custom_mode.page_enabled(CUSTOM_CFG, _i) else "关",
                len(custom_mode.page_entry(CUSTOM_CFG, _i).get("bindings", {}))))
+    # 来自更新版本的设置：本版本不认识、不执行，但已经原样留在配置里。
+    # 记一行日志是有意的 —— 用户从新版本装回旧版时，得在日志里看到「东西还在」。
+    _future = 0
+    for _i in range(custom_mode.PAGE_COUNT):
+        _u = custom_mode.page_entry(CUSTOM_CFG, _i).get("unrecognized") or {}
+        _future += len(_u.get("bindings") or {}) + len(_u.get("page") or {})
+        for _acts in (_u.get("actions") or {}).values():
+            _future += len([1 for _a in (_acts or [])
+                            if str((_a or {}).get("kind") or "key")
+                            not in custom_mode.KNOWN_KINDS])
+    if _future:
+        log("有 %d 条设置来自更新版本的 G10S-Remote：本版本不认识，不会执行，"
+            "已原样保留在 config.json 里" % _future)
 
     # 接着上次的模式启动：躺床上重启程序后不用再摸一轮静音键找回来。
     # 必须在 install_custom_actions 之后（要读页名与开关），托盘建起来之前

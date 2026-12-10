@@ -155,6 +155,18 @@
   .custom-card .note::placeholder { color:#9aa1a9; }
   .custom-card.readonly .d { color:#9aa1a9; font-size:11.5px; margin-top:6px; }
   .custom-card.readonly .k::after { content:"（不可改）"; color:#9aa1a9; font-weight:400; }
+  /* 来自更新版本的设置：本版本不认识，只保留不执行。标灰 + 一句说明，
+     不隐藏 —— 用户得看得见「这里有一条在等升级」，才敢去升级。 */
+  .custom-card.future { background:#fbfcfd; border-color:#d6dae0; border-style:dashed; }
+  .custom-card.future .combo { border-color:#d6dae0; background:#f6f7f9; color:#8b949e; }
+  .custom-card.future .future-note { color:#8b949e; font-size:11.5px; line-height:1.5;
+                                     margin-top:6px; }
+  .custom-card.future .k::after { content:"（更高版本）"; color:#9aa1a9; font-weight:400; }
+  /* 认不出源键的条目在遥控器图上没有位置，只能放在页头说一句 */
+  .future-bar { max-width:860px; margin:10px auto 0; padding:8px 12px;
+                border:1px dashed #d6dae0; border-radius:9px; background:#fbfcfd;
+                color:#6b7280; font-size:12.5px; line-height:1.55; }
+  .future-bar[hidden] { display:none; }
   /* 原生键：弱化，但仍走同一套连线体系 */
   .card.off { background:#fbfcfd; }
   .card.off .v { color:#9aa1a9; font-weight:600; }
@@ -555,6 +567,7 @@
         <input type="file" accept="image/png,image/jpeg,image/x-icon,.ico" hidden id="pageIconFile1">
       </div>
     </div>
+    <div class="future-bar" id="futureNote1" hidden></div>
     <div class="stage custom-stage" data-mode="custom1">
       <div class="side left" id="custom1Left" data-gap="20"></div>
       <div class="remote-frame">
@@ -612,6 +625,7 @@
         <input type="file" accept="image/png,image/jpeg,image/x-icon,.ico" hidden id="pageIconFile2">
       </div>
     </div>
+    <div class="future-bar" id="futureNote2" hidden></div>
     <div class="stage custom-stage" data-mode="custom2">
       <div class="side left" id="custom2Left" data-gap="20"></div>
       <div class="remote-frame">
@@ -763,6 +777,7 @@ window.G10S_CUSTOM_LAYOUT = {"vk:0xB3": {"key": "play", "side": "left", "pos": 1
 window.G10S_DEFAULTS = {"vk:0xB3": ["播放/暂停", "播放 / 暂停键"], "vk:0xA6": ["浏览器后退", "浏览器后退键"], "vk:0xAC": ["浏览器主页", "浏览器主页键"], "vk:0x5D": ["菜单键", "菜单键（Apps）"], "vk:0x21": ["PageUp", "PageUp 键"], "vk:0x22": ["PageDown", "PageDown 键"], "vk:0x26": ["↑", "↑ 键"], "vk:0x28": ["↓", "↓ 键"], "vk:0x25": ["←", "← 键"], "vk:0x27": ["→", "→ 键"], "vk:0x2E": ["Backspace", "Backspace 键"], "consumer:0x41": ["无", "无对应键（飞鼠关）"], "consumer:0xCF": ["无", "无对应键"], "consumer:0xE9": ["音量 +", "音量 +（未改建）"], "consumer:0xEA": ["音量 −", "音量 −（未改建）"], "mouse:left": ["鼠标左键", "鼠标左键"]};
 window.G10S_READONLY = [{"id": "power", "label": "电源", "key": "power", "side": "left", "default": "无", "note": "红外信号，蓝牙连接下无效", "pos": 12.0}, {"id": "back", "label": "飞鼠开关", "key": "back", "side": "right", "default": "鼠标开关", "note": "硬件开关，无键盘事件", "pos": 16.5}, {"id": "mute", "label": "静音", "key": "mute", "side": "left", "default": "切换模式", "note": "切换模式，不动音量", "pos": 68.0}];
 window.G10S_PAGE_COUNT = 2;
+window.G10S_PLATFORM = "windows";
 window.G10S_DEFAULT_ICONS = ["data:image/png;base64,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", "data:image/png;base64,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"];
 </script>
 <script>
@@ -1086,6 +1101,47 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
   }
   var customReady = !!window.G10S_TOKEN &&
                     window.G10S_TOKEN.indexOf('{{') !== 0;
+
+  // 页面级 unrecognized：本版本不认识的条目。它不是 bindings 的一部分 ——
+  // autoSave 用 Object.assign 合并页面时原样带回，放进 bindings 会被整份覆盖掉。
+  function futureOf(cfg, i) {
+    var page = (cfg && cfg.pages && cfg.pages[i]) || {};
+    var u = page.unrecognized || {};
+    return {bindings: u.bindings || {}, actions: u.actions || {}, page: u.page || {}};
+  }
+  function sourceLabel(id) {
+    var hit = (window.G10S_SOURCES || []).filter(function (s) { return s.id === id; })[0];
+    return hit ? hit.label : id;
+  }
+  // 保存/导入后的统计尾巴：静默即损坏，保留了几条、丢了几条都要让用户看见数字。
+  function reportTail(rep) {
+    if (!rep) return '';
+    var bits = [];
+    if (rep.future) bits.push(rep.future + ' 条来自更新版本，不生效但已原样保留');
+    if (rep.replaced) bits.push(rep.replaced + ' 条随该按键的编辑一并丢弃');
+    if (rep.dropped) bits.push(rep.dropped + ' 条无法识别，已丢弃');
+    return bits.length ? '（' + bits.join('；') + '）' : '';
+  }
+  // 页头那句常驻提示：认不出源键的条目在遥控器图上没有位置，只能这样交代。
+  function renderFutureNote(i, cfg) {
+    var el = document.getElementById('futureNote' + (i + 1));
+    if (!el) return;
+    var f = futureOf(cfg, i);
+    var ids = Object.keys(f.bindings);
+    var cards = Object.keys(f.actions).length;
+    var extra = Object.keys(f.page).length;
+    var parts = [];
+    if (ids.length) {
+      parts.push('本页有 ' + ids.length + ' 条设置来自更新版本的 G10S-Remote（' +
+                 ids.map(sourceLabel).join('、') + '），本版本不认识这几个按键，不会执行，' +
+                 '已原样保留，导出时会一起带走。');
+    }
+    if (cards) parts.push('另有 ' + cards + ' 个按键上的设置本版本不生效，卡片已标为虚线。');
+    if (extra) parts.push('还有 ' + extra + ' 项高级设置本版本不支持，已原样保留。');
+    el.textContent = parts.join('');
+    el.hidden = !parts.length;
+  }
+
   // 说明页唯一性 + 退出联动：每 1.5 秒向本机服务报一次到；连续两次收不到回应
   // 就认定桥接程序已退出，铺一层灰色遮罩盖住整页，由用户自己关。
   // 不要在这里自动 window.close()：标签没有历史记录时脚本能关成功（实测本页
@@ -1186,6 +1242,7 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
     [els.left, els.right].forEach(function (side) { side.innerHTML = ''; });
     var page = (cfg.pages && cfg.pages[i]) || {};
     var bindings = page.bindings || {};
+    var future = futureOf(cfg, i);
     var seenKeys = {};
     (window.G10S_SOURCES || []).forEach(function (s) {
       var layout = (window.G10S_CUSTOM_LAYOUT || {})[s.id];
@@ -1201,12 +1258,17 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
       });
       var combAct = keyAct || voiceAct;   // 捕获按钮上显示的那一个（语音也是它）
       var isVoice = !!voiceAct;
+      // 这条绑定里带着本版本不认识的动作：标灰、在卡片里说清楚，但不禁用 ——
+      // 用户想改就能改，改了这一条未知动作随之作废（保存结果会报条数）。
+      var isFuture = !!future.actions[s.id];
       var card = document.createElement('div');
-      card.className = 'card custom-card' + ((combAct || mouseAct) ? '' : ' default');
+      card.className = 'card custom-card' + ((combAct || mouseAct) ? '' : ' default') +
+                       (isFuture ? ' future' : '');
       card.dataset.id = s.id;
       card.dataset.key = layout.key;
       card.dataset.pos = layout.pos;
       card.dataset.kind = (combAct || mouseAct) ? 'on' : 'off';
+      card.dataset.future = isFuture ? '1' : '';
       card.dataset.voice = isVoice ? '1' : '';
       card.dataset.mouseKind = mouseAct ? mouseAct.kind : '';
       card.dataset.delta = mouseAct && mouseAct.kind === 'wheel' ? mouseAct.delta : '';
@@ -1236,7 +1298,8 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
       btn.className = 'combo' + (combAct ? ' set' : '');
       btn.dataset.vk = combAct ? combAct.vk : '';
       btn.dataset.mods = JSON.stringify(combAct ? (combAct.mods || []) : []);
-      btn.textContent = combAct ? (combAct.label || combAct.vk) : '点击捕获快捷键';
+      btn.textContent = combAct ? (combAct.label || combAct.vk)
+                                : (isFuture ? '本版本不生效' : '点击捕获快捷键');
       var mouseSel = document.createElement('select');
       mouseSel.className = 'mouse-sel' + ((mouseAct || isVoice) ? ' active' : '');
       mouseSel.setAttribute('aria-label', '动作类型');
@@ -1307,6 +1370,13 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
       });
       actions.appendChild(capRow); actions.appendChild(note);
       card.appendChild(actions);
+      if (isFuture) {
+        var fnote = document.createElement('div');
+        fnote.className = 'future-note';
+        fnote.textContent = '这一条里有更新版本的设置，本版本不生效；' +
+                            '重新设置这个按键会把它们丢掉。';
+        card.appendChild(fnote);
+      }
       btn.addEventListener('click', function () { startCapture(i, s.id, btn, card); });
       btn.title = isVoice ? VOICE_TIP : '点击后按键盘上的快捷键';
       (layout.side === 'right' ? els.right : els.left).appendChild(card);
@@ -1375,8 +1445,9 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
     base.schema = 2;
     api('/api/config', 'POST', { config: base }).then(function (r) {
       fullCfg = r.config;
-      cstatus(i, msg || '已自动保存');
+      cstatus(i, (msg || '已自动保存') + reportTail(r.report));
       refreshModeButtons();
+      renderFutureNote(i, r.config);
     }).catch(function (e) { cstatus(i, '自动保存失败：' + e.message, true); });
   }
 
@@ -1638,6 +1709,25 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
     if (rawName && rawName === (pageNames[1 - i] || '')) {
       lines.push('⚠ 与「' + pageNames[1 - i] + '」重名，导入后自动改为「' + name + '」');
     }
+    // 本版本不认识的条目：覆盖之前就说清楚，别等导入完才发现有几条是虚线的
+    var KNOWN_KINDS = {key: 1, wheel: 1, button: 1, voice: 1};
+    var futureActions = 0, futureSources = 0;
+    Object.keys(newB).forEach(function (k) {
+      if (!(window.G10S_SOURCES || []).some(function (s) { return s.id === k; })) {
+        futureSources++;
+        return;
+      }
+      var acts = (newB[k] && newB[k].actions) || [];
+      acts.forEach(function (a) { if (!KNOWN_KINDS[a.kind || 'key']) futureActions++; });
+    });
+    if (futureActions || futureSources) {
+      lines.push('⚠ 其中 ' + (futureActions + futureSources) +
+                 ' 条来自更新版本，本版本不生效；会原样保留，导出时一起带走');
+    }
+    var plat = String(doc.platform || '');
+    if (plat && plat !== (window.G10S_PLATFORM || 'windows')) {
+      lines.push('⚠ 这份方案是在 ' + plat + ' 上导出的，按键码可能需要手动核对');
+    }
     lines.push('');
     lines.push('原设置会备份到 config.bak.json，导入后还能点「撤销」还原。继续？');
     return lines.join(LF);
@@ -1651,6 +1741,7 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
     makeCards(i, cfg);
     refreshIconThumb(i);
     applyNames(cfg);
+    renderFutureNote(i, cfg);
     var sec = document.getElementById('p' + (i + 4));
     if (sec && sec.classList.contains('on')) refresh();   // 只有当前页可见时才排线
   }
@@ -1695,6 +1786,8 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
         var s = j.summary || {};
         var msg = '已导入「' + (s.name || '') + '」：' + (s.count || 0) + ' 条设置';
         if (s.note) msg += '（' + s.note + '）';
+        if (s.platform_note) msg += '（' + s.platform_note + '）';
+        msg += reportTail({future: s.future, replaced: s.replaced, dropped: s.dropped});
         if (!pageEls[i].toggle.checked) msg += '。本页开关仍是关闭，要生效请打开开关';
         cstatusLink(i, msg, '撤销此次导入', function () { undoImport(i); });
       });
@@ -1799,6 +1892,7 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
         pageEls[i].toggle.checked = !!page.enabled;
         makeCards(i, r.config);
         refreshIconThumb(i);
+        renderFutureNote(i, r.config);
       }
       applyNames(r.config);
     }).catch(function (e) { cstatus(0, '读取配置失败：' + e.message, true); });

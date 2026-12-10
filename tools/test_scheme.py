@@ -235,17 +235,27 @@ def main():
     check("内容照导（6 条）", len(o2.get("bindings") or {}) == 6,
           len(o2.get("bindings") or {}))
 
-    print("[8] 内容越界：坏源键/坏动作被丢掉，其余照导")
+    print("[8] 内容越界：坏源键/未知动作被保留但不执行，坏字段丢弃")
     weird = json.loads(json.dumps(scheme))
     weird["bindings"]["vk:0x9999"] = {"actions": [{"kind": "key", "mods": [], "vk": 65}]}
     weird["bindings"]["vk:0x26"]["actions"] = [{"kind": "what", "mods": []}]
     weird["bindings"]["vk:0x5D"]["note"] = "长" * 300
     code, body = req("/api/scheme/import?page=2", "POST", raw=json.dumps(weird).encode(),
                      headers={"Content-Type": "application/json"})
-    p2 = (jget(body).get("config") or {}).get("pages", [{}, {}])[1]
+    jw = jget(body)
+    p2 = (jw.get("config") or {}).get("pages", [{}, {}])[1]
     check("越界导入 200", code == 200, body[:120])
-    check("坏源键被丢", "vk:0x9999" not in p2["bindings"], list(p2["bindings"]))
-    check("坏动作被丢（该键整条消失）", "vk:0x26" not in p2["bindings"], list(p2["bindings"]))
+    check("坏源键不进执行视图", "vk:0x9999" not in p2["bindings"], list(p2["bindings"]))
+    check("坏源键原样保留", "vk:0x9999" in (p2.get("unrecognized") or {}).get("bindings", {}),
+          list((p2.get("unrecognized") or {}).get("bindings", {})))
+    check("未知动作不进执行视图（该键整条消失）", "vk:0x26" not in p2["bindings"],
+          list(p2["bindings"]))
+    check("未知动作原样保留",
+          (p2.get("unrecognized") or {}).get("actions", {}).get("vk:0x26")
+          == [{"kind": "what", "mods": []}],
+          (p2.get("unrecognized") or {}).get("actions"))
+    check("摘要报了保留条数", (jw.get("summary") or {}).get("future") == 2,
+          jw.get("summary"))
     check("备注截到 80 字",
           len(p2["bindings"].get("vk:0x5D", {}).get("note", "")) == 80,
           len(p2["bindings"].get("vk:0x5D", {}).get("note", "")))
@@ -343,8 +353,104 @@ def main():
     print("[13] 文件名与路径安全")
     check("非法字符被替换", "/" not in custom_mode.scheme_filename("a/b:c"),
           custom_mode.scheme_filename("a/b:c"))
-    check("空名字有兜底", custom_mode.scheme_filename("") == "G10S 方案.g10s.json",
+    check("空名字有兜底",
+          custom_mode.scheme_filename("")
+          == "G10S 方案-%s.g10s.json" % custom_mode.PLATFORM_TAG,
           custom_mode.scheme_filename(""))
+    check("文件名带平台后缀",
+          custom_mode.scheme_filename("白板模式")
+          == "白板模式-%s.g10s.json" % custom_mode.PLATFORM_TAG,
+          custom_mode.scheme_filename("白板模式"))
+
+    print("[14] 版本兼容：未知条目保留 / 改过即弃 / 导出一并带走")
+    # 一份「更新版本」才有的配置：未知动作 + 未知源键 + 一条坏字段
+    newer = {"schema": 2, "pages": [
+        {"name": "白板模式", "enabled": True, "bindings": {
+            "vk:0x21": {"actions": [
+                {"kind": "key", "mods": [17], "vk": 90},
+                {"kind": "mouse_move", "direction": "up"}], "note": "撤销"},
+            "vk:0x9999": {"actions": [{"kind": "key", "mods": [], "vk": 65}], "note": "未来键"},
+            "vk:0x22": {"actions": [{"kind": "key", "mods": [], "vk": "abc"}]},
+        }},
+        {"name": "股市模式", "enabled": False, "bindings": {}}]}
+    rep = {}
+    c_n = custom_mode.save_config(newer, rep)
+    p1 = c_n["pages"][0]
+    check("未知动作进 unrecognized",
+          "vk:0x21" in (p1.get("unrecognized") or {}).get("actions", {}), p1.get("unrecognized"))
+    check("未知源键进 unrecognized",
+          "vk:0x9999" in (p1.get("unrecognized") or {}).get("bindings", {}))
+    check("坏字段计为丢弃", rep.get("dropped") == 1, rep)
+    check("保留条数 = 2", rep.get("future") == 2, rep)
+
+    # 说明页保存：只提交它渲染得出的动作，备注改了 → 未知动作必须还在。
+    # 这里走真实接口，提交的 config 就是说明页会把 GET 拿到的那份原样带回的形状。
+    ui = json.loads(json.dumps(c_n))
+    ui["pages"][0]["bindings"] = {"vk:0x21": {
+        "actions": [{"kind": "key", "mods": [17], "vk": 90}], "note": "改了备注"}}
+    ui["pages"][0]["enabled"] = True
+    code, body = req("/api/config", "POST", {"config": ui})
+    j_ui = jget(body)
+    c_ui = j_ui.get("config") or {}
+    check("说明页保存 200", code == 200, body[:120])
+    check("接口回了统计", (j_ui.get("report") or {}).get("future") == 2, j_ui.get("report"))
+    check("说明页保存后备注生效",
+          c_ui["pages"][0]["bindings"]["vk:0x21"]["note"] == "改了备注")
+    check("说明页保存后未知动作仍在",
+          any(a.get("kind") == "mouse_move"
+              for a in (c_ui["pages"][0].get("unrecognized") or {})
+              .get("actions", {}).get("vk:0x21", [])),
+          (c_ui["pages"][0].get("unrecognized") or {}).get("actions"))
+    check("未知源键也还在（这一轮没碰它）",
+          "vk:0x9999" in (c_ui["pages"][0].get("unrecognized") or {}).get("bindings", {}))
+
+    # 用户改同一个键 → 未知动作随之作废，且报给前端
+    ui2 = json.loads(json.dumps(c_ui))
+    ui2["pages"][0]["bindings"]["vk:0x21"] = {
+        "actions": [{"kind": "key", "mods": [], "vk": 88}], "note": ""}
+    rep3 = {}
+    c_edit = custom_mode.save_config(ui2, rep3)
+    check("改该键后未知动作作废",
+          "vk:0x21" not in (c_edit["pages"][0].get("unrecognized") or {}).get("actions", {}),
+          (c_edit["pages"][0].get("unrecognized") or {}).get("actions"))
+    check("作废条数报出来", rep3.get("replaced") == 1, rep3)
+    check("未知源键不受影响（没动它）",
+          "vk:0x9999" in (c_edit["pages"][0].get("unrecognized") or {}).get("bindings", {}))
+
+    # 导出：未知条目一起走，文件里不出现内部字段，平台字段写上
+    fresh_n = custom_mode.save_config(newer)
+    ex = custom_mode.export_scheme(fresh_n, 0)
+    check("导出带 platform", ex.get("platform") == custom_mode.PLATFORM_NAME, ex.get("platform"))
+    check("导出文件里没有 unrecognized",
+          "unrecognized" not in json.dumps(ex, ensure_ascii=False))
+    check("未知源键被带出去", "vk:0x9999" in ex["bindings"], list(ex["bindings"]))
+    check("未知动作被带出去",
+          any(a.get("kind") == "mouse_move" for a in ex["bindings"]["vk:0x21"]["actions"]),
+          ex["bindings"]["vk:0x21"]["actions"])
+
+    # 再导入回来 → 语义等价（往返不变性）
+    code, body = req("/api/scheme/import?page=2", "POST", raw=json.dumps(ex).encode(),
+                     headers={"Content-Type": "application/json"})
+    back = (jget(body).get("config") or {}).get("pages", [{}, {}])[1]
+    check("往返后执行视图一致",
+          bindings_sig(back) == bindings_sig(fresh_n["pages"][0]))
+    check("往返后未知条目仍在",
+          "vk:0x9999" in (back.get("unrecognized") or {}).get("bindings", {})
+          and any(a.get("kind") == "mouse_move"
+                  for a in (back.get("unrecognized") or {})
+                  .get("actions", {}).get("vk:0x21", [])),
+          back.get("unrecognized"))
+
+    # 平台不同：只提示、不拒绝
+    other = json.loads(json.dumps(ex))
+    other["platform"] = "macos"
+    code, body = req("/api/scheme/import?page=2", "POST", raw=json.dumps(other).encode(),
+                     headers={"Content-Type": "application/json"})
+    jo = jget(body)
+    check("跨平台导入不拒绝", code == 200, body[:120])
+    check("跨平台导入给了提示",
+          "macos" in ((jo.get("summary") or {}).get("platform_note") or ""),
+          jo.get("summary"))
 
     srv.stop()
     print()

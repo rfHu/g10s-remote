@@ -114,6 +114,32 @@ def main():
     code, body, _ = req("/api/config", "POST", {"config": cfg})
     check("改回 true 生效", custom_mode.voice_focus_enabled() is True)
 
+    print("[2c] 不认识的页面级字段要原样留住（回滚旧版不丢）")
+    ahead = json.loads(json.dumps(custom_mode.load_config()))
+    ahead["pages"][0]["pointer"] = {"step": 3, "interval_ms": 16}
+    code, body, _ = req("/api/config", "POST", {"config": ahead})
+    j = json.loads(body)
+    check("保存 200", code == 200, body[:80])
+    p1 = j["config"]["pages"][0]
+    check("未知页面字段进 unrecognized.page",
+          (p1.get("unrecognized") or {}).get("page", {}).get("pointer")
+          == {"step": 3, "interval_ms": 16}, p1.get("unrecognized"))
+    check("不认识的字段不混进正常页面字段", "pointer" not in p1, list(p1))
+    check("绑定没被牵连", "vk:0x22" in p1["bindings"], list(p1["bindings"]))
+    # 说明页会把它连同 unrecognized 原样带回去，再存一次也不能丢
+    again = json.loads(json.dumps(j["config"]))
+    code, body, _ = req("/api/config", "POST", {"config": again})
+    p1b = json.loads(body)["config"]["pages"][0]
+    check("再存一次仍在",
+          (p1b.get("unrecognized") or {}).get("page", {}).get("pointer") is not None,
+          p1b.get("unrecognized"))
+    # 到最后清掉，后面的用例按干净配置跑
+    cleaned = json.loads(json.dumps(p1b))
+    cleaned.pop("unrecognized", None)
+    req("/api/config", "POST", {"config": {"schema": 2, "pages": [cleaned, j["config"]["pages"][1]]}})
+    check("清掉后不再保留",
+          "unrecognized" not in custom_mode.load_config()["pages"][0])
+
     print("[3] 改名")
     code, body, _ = req("/api/page/rename", "POST", {"page": 1, "name": "打游戏"})
     j = json.loads(body)
