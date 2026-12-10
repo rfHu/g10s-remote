@@ -368,7 +368,7 @@ def main():
         {"name": "白板模式", "enabled": True, "bindings": {
             "vk:0x21": {"actions": [
                 {"kind": "key", "mods": [17], "vk": 90},
-                {"kind": "mouse_move", "direction": "up"}], "note": "撤销"},
+                {"kind": "macro", "direction": "up"}], "note": "撤销"},
             "vk:0x9999": {"actions": [{"kind": "key", "mods": [], "vk": 65}], "note": "未来键"},
             "vk:0x22": {"actions": [{"kind": "key", "mods": [], "vk": "abc"}]},
         }},
@@ -397,7 +397,7 @@ def main():
     check("说明页保存后备注生效",
           c_ui["pages"][0]["bindings"]["vk:0x21"]["note"] == "改了备注")
     check("说明页保存后未知动作仍在",
-          any(a.get("kind") == "mouse_move"
+          any(a.get("kind") == "macro"
               for a in (c_ui["pages"][0].get("unrecognized") or {})
               .get("actions", {}).get("vk:0x21", [])),
           (c_ui["pages"][0].get("unrecognized") or {}).get("actions"))
@@ -425,7 +425,7 @@ def main():
           "unrecognized" not in json.dumps(ex, ensure_ascii=False))
     check("未知源键被带出去", "vk:0x9999" in ex["bindings"], list(ex["bindings"]))
     check("未知动作被带出去",
-          any(a.get("kind") == "mouse_move" for a in ex["bindings"]["vk:0x21"]["actions"]),
+          any(a.get("kind") == "macro" for a in ex["bindings"]["vk:0x21"]["actions"]),
           ex["bindings"]["vk:0x21"]["actions"])
 
     # 再导入回来 → 语义等价（往返不变性）
@@ -436,7 +436,7 @@ def main():
           bindings_sig(back) == bindings_sig(fresh_n["pages"][0]))
     check("往返后未知条目仍在",
           "vk:0x9999" in (back.get("unrecognized") or {}).get("bindings", {})
-          and any(a.get("kind") == "mouse_move"
+          and any(a.get("kind") == "macro"
                   for a in (back.get("unrecognized") or {})
                   .get("actions", {}).get("vk:0x21", [])),
           back.get("unrecognized"))

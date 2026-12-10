@@ -172,7 +172,7 @@ def main():
         "bindings": {"vk:0x9999": {"actions": [key([], 0x41)], "note": ""}},
         "actions": {"vk:0xB3": [
             {"kind": "key", "mods": [0x11], "vk": 0x4E},
-            {"kind": "mouse_move", "direction": "up"}]},
+            {"kind": "macro", "direction": "up"}]},
     }
     custom_mode.save_config(cfg)
     code, body = req("/api/page/copy", "POST", {"page": 2, "from": "page"})
@@ -180,7 +180,7 @@ def main():
     u = after["pages"][1].get("unrecognized") or {}
     check("未知源键跟着搬", "vk:0x9999" in (u.get("bindings") or {}), u.get("bindings"))
     check("未知动作跟着搬",
-          any(a.get("kind") == "mouse_move"
+          any(a.get("kind") == "macro"
               for a in (u.get("actions") or {}).get("vk:0xB3", [])),
           u.get("actions"))
     check("执行视图里没有未知源键", "vk:0x9999" not in after["pages"][1]["bindings"])

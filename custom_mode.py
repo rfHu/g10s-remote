@@ -182,6 +182,9 @@ def format_action(action):
         tail = "滚轮向上" if action.get("delta", 0) > 0 else "滚轮向下"
     elif kind == "button":
         tail = MOUSE_BUTTONS.get(action.get("button"), "鼠标按键")
+    elif kind == "mouse_move":
+        # 修饰键对移动没有意义，规整时已经清空，这里只显示方向。
+        tail = MOUSE_DIR_LABEL.get(action.get("direction"), "鼠标移动")
     else:
         tail = "未知动作"
     return "+".join(mods + [tail])
@@ -230,6 +233,13 @@ def normalize_action(raw):
             if len(mods) > 2:
                 return None
             action = {"kind": "voice", "mods": mods, "vk": vk}
+        elif kind == "mouse_move":
+            # 精准鼠标：只认四个方向。修饰键一律清掉 —— 它靠「按住持续」工作，
+            # 组合键没有「按住」这个语义，留着只会生成永远用不上的包裹。
+            direction = str(raw.get("direction") or "").lower()
+            if direction not in MOUSE_DIRS:
+                return None
+            action = {"kind": "mouse_move", "direction": direction}
         else:
             return None
     except (TypeError, ValueError):
@@ -346,11 +356,22 @@ PLATFORM_NAME = {"win32": "windows", "darwin": "macos"}.get(sys.platform, sys.pl
 PLATFORM_TAG = {"windows": "win", "macos": "mac"}.get(PLATFORM_NAME, PLATFORM_NAME)
 
 # 本版本认识的动作类型。加一种 kind 时改这一行就够，不用动版本号。
-KNOWN_KINDS = ("key", "wheel", "button", "voice")
+KNOWN_KINDS = ("key", "wheel", "button", "voice", "mouse_move")
 # 页面里本版本认识的字段。新增页面级字段（例如将来的 page.pointer）必须加进这里，
 # 否则旧版重建页面时会把它清掉 —— 认不出的字段会进 unrecognized.page 保住，
 # 但「认得却忘了加」的那种没人能救。
-KNOWN_PAGE_KEYS = {"name", "enabled", "icon", "bindings", "unrecognized"}
+KNOWN_PAGE_KEYS = {"name", "enabled", "icon", "bindings", "unrecognized", "pointer"}
+
+# ---------------- 鼠标移动（精准鼠标） ----------------
+# 四方向 -> 单位向量。斜向由「同时按住两颗键」自然合成，这里只存单方向。
+MOUSE_DIRS = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
+MOUSE_DIR_LABEL = {"up": "鼠标向上", "down": "鼠标向下",
+                   "left": "鼠标向左", "right": "鼠标向右"}
+# 页面级手感参数。speed 是按住瞬间的慢速，speed_max 是加速到位后的快速，单位
+# 像素/秒；accel_ms 是走完这段加速用的时间。**只在开发版暴露调节界面**：
+# 正式版没有输入框，用户选「鼠标移动」拿到的就是这里写死的默认值。
+POINTER_DEFAULTS = {"speed": 200, "speed_max": 800, "accel_ms": 600}
+POINTER_RANGE = {"speed": (20, 2000), "speed_max": (20, 3000), "accel_ms": (100, 3000)}
 
 
 class SchemeError(ValueError):
@@ -549,6 +570,9 @@ def _scheme_action(action):
                 "delta": 120 if int(action.get("delta", 0)) > 0 else -120}
     if kind == "button":
         return {"kind": "button", "mods": mods, "button": action.get("button")}
+    if kind == "mouse_move":
+        # 不带 mods：方向本身就是全部信息，多写一个空字段只会让旧版多一条噪音。
+        return {"kind": "mouse_move", "direction": action.get("direction")}
     return None
 
 
@@ -581,14 +605,22 @@ def export_scheme(cfg, i):
         actions = _canon_list(raw_actions)
         bindings[src_id] = {"actions": actions,
                             "note": str(entry.get("note") or "")[:80]}
-    return {"format": SCHEME_FORMAT,
-            "format_version": SCHEME_VERSION,
-            "app_version": app_version(),
-            "exported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "platform": PLATFORM_NAME,
-            "name": page_name(cfg, i),
-            "icon": icon_embed(cfg, i),
-            "bindings": bindings}
+    out = {"format": SCHEME_FORMAT,
+           "format_version": SCHEME_VERSION,
+           "app_version": app_version(),
+           "exported_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+           "platform": PLATFORM_NAME,
+           "name": page_name(cfg, i),
+           "icon": icon_embed(cfg, i),
+           "bindings": bindings}
+    # 手感参数只在这页真的用得上「鼠标移动」时才写：跟着一份没有移动动作的
+    # 方案跑一个 speed 字段，只会让下次读文件的人以为哪里漏了东西。
+    if any(a.get("kind") == "mouse_move"
+           for e in bindings.values() for a in e.get("actions") or []):
+        ptr = normalize_pointer(page.get("pointer"))
+        if ptr:
+            out["pointer"] = ptr
+    return out
 
 
 def scheme_filename(name):
@@ -685,6 +717,9 @@ def import_scheme(cfg, i, raw):
     backup_config()
     page = {"name": name, "enabled": page_enabled(cfg, i), "icon": "",
             "bindings": bindings}
+    pointer = normalize_pointer(doc.get("pointer"))
+    if pointer:
+        page["pointer"] = pointer
     kept = {k: v for k, v in unrecognized.items() if v}
     if kept:
         page["unrecognized"] = kept
@@ -795,6 +830,8 @@ def _plan_from_page(cfg, i):
     return {"source": "page", "label": page_name(cfg, j),
             "name": name, "bindings": entry.get("bindings") or {},
             "unrecognized": entry.get("unrecognized") or {},
+            # 手感参数跟着走：只搬绑定不搬速度，复制出来的精准鼠标会跟原页不一样。
+            "pointer": normalize_pointer(entry.get("pointer")),
             "icon_keep": False, "icon": icon, "notes": notes, "native": []}
 
 
@@ -807,7 +844,8 @@ def _plan_from_preset(cfg, i, source, preset):
     covered = set(bindings)
     return {"source": source, "label": COPY_PRESETS[source],
             "name": page_name(cfg, i), "bindings": bindings,
-            "unrecognized": {}, "icon_keep": True, "icon": None,
+            "unrecognized": {}, "pointer": normalize_pointer(preset.get("pointer")),
+            "icon_keep": True, "icon": None,
             "notes": list(preset.get("notes") or []),
             # 「其余按键保持出厂默认」这句话按本次实际复制的内容现算：
             # 语音关了麦克风就没有绑定，OK 设成「不处理」时也没有。
@@ -825,6 +863,8 @@ def copy_page(cfg, i, source, preset=None):
     backup_config()
     page = {"name": plan["name"], "enabled": page_enabled(cfg, i),
             "icon": old.get("icon") or "", "bindings": plan["bindings"]}
+    if plan.get("pointer"):
+        page["pointer"] = plan["pointer"]
     if not plan["icon_keep"]:
         if plan["icon"]:
             try:
@@ -919,6 +959,8 @@ def _action_sig(action):
         return (kind, mods, 120 if int(action.get("delta") or 0) > 0 else -120)
     if kind == "button":
         return (kind, mods, str(action.get("button") or ""))
+    if kind == "mouse_move":
+        return (kind, (), str(action.get("direction") or ""))
     return None
 
 
@@ -984,6 +1026,38 @@ def _merge_actions(raw_actions, carried):
     return incoming, _canon_list(raw_actions), stats
 
 
+def normalize_pointer(raw):
+    """页面级手感参数：缺项补默认，越界夹回范围，一个能用的都没有就返回 None。
+
+    「夹回」而不是「拒绝」：速度填成 99999 的人想要的是「最快」，不是「让整页
+    设置作废」。只有整块不是字典/全是不认识的值时才不写这个字段。
+    """
+    if not isinstance(raw, dict):
+        return None
+    out, seen = {}, False
+    for key, (lo, hi) in POINTER_RANGE.items():
+        try:
+            val = int(raw.get(key))
+        except (TypeError, ValueError):
+            continue
+        out[key] = max(lo, min(hi, val))
+        seen = True
+    if not seen:
+        return None
+    for key, val in POINTER_DEFAULTS.items():
+        out.setdefault(key, val)
+    if out["speed_max"] < out["speed"]:
+        out["speed_max"] = out["speed"]
+    return out
+
+
+def pointer_params(cfg, i):
+    """执行层要用的那组参数；页面里没写过 pointer 就用默认值。"""
+    out = dict(POINTER_DEFAULTS)
+    out.update(normalize_pointer(page_entry(cfg, i).get("pointer")) or {})
+    return out
+
+
 def _normalize_page(i, src, report=None):
     """一页的规整入口：白名单重建 + unrecognized 透传。"""
     src = dict(src)                 # 下面会往里补 carried 的字段，不改调用方的对象
@@ -1008,6 +1082,9 @@ def _normalize_page(i, src, report=None):
     bindings, unrecognized = _normalize_bindings(
         src.get("bindings"), src.get("unrecognized"), report)
     page["bindings"] = bindings
+    pointer = normalize_pointer(src.get("pointer"))
+    if pointer:
+        page["pointer"] = pointer
     if extra:
         unrecognized["page"] = extra
         if isinstance(report, dict):
@@ -1108,6 +1185,15 @@ def _normalize_bindings(raw_bindings, carried=None, report=None):
         actions, keep, stats = _merge_actions(raw_actions, carry_actions.get(src_id))
         dropped += stats["dropped"]
         replaced += stats["replaced"]
+        # 鼠标移动独占：它靠「按住持续」工作，同一个键上再挂「按一下敲快捷键」
+        # 语义就打架了（按下去这一下到底算移动还是算敲它？）。只留移动。
+        moves = [a for a in actions if a["kind"] == "mouse_move"]
+        if moves:
+            if len(actions) > 1:
+                dropped += len(actions) - 1
+            actions = moves[:1]
+            if keep is not None:
+                keep = [x for x in keep if _raw_kind(x) == "mouse_move"] or None
         if keep is not None and _has_future(keep):
             keep_actions[src_id] = keep
         if not actions:
@@ -1226,6 +1312,8 @@ def build_tables(cfg, page=0):
                 sub_actions.append(("button", (tuple(mods), action["button"]), text))
             elif action["kind"] == "voice":
                 sub_actions.append(("voice", (tuple(mods), action["vk"]), text))
+            elif action["kind"] == "mouse_move":
+                sub_actions.append(("mouse_move", action["direction"], text))
         if not sub_actions:
             continue
         action = (sub_actions[0] if len(sub_actions) == 1

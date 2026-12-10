@@ -49,6 +49,12 @@ k32.CreateMutexW.restype = ctypes.c_void_p
 k32.CreateMutexW.argtypes = (ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR)
 k32.GetModuleHandleW.restype = ctypes.c_void_p
 sendinput = u32.SendInput
+# 精准鼠标用绝对定位而不是 SendInput 的相对移动：相对移动要过「提高指针精确度」
+# 的加速曲线，同样一步在不同速度下走出的距离不一样，瞄准时会忽快忽慢。
+u32.GetCursorPos.argtypes = (ctypes.POINTER(wintypes.POINT),)
+u32.GetCursorPos.restype = wintypes.BOOL
+u32.SetCursorPos.argtypes = (ctypes.c_int, ctypes.c_int)
+u32.SetCursorPos.restype = wintypes.BOOL
 
 # ---------------- 常量 ----------------
 RIDEV_INPUTSINK = 0x00000100
@@ -75,6 +81,7 @@ MF_GRAYED = 0x0002               # 置灰且不可点（自定义模式未开启
 # 这段时间内没有第二次点击才算单击。双击时间由系统决定（默认 500ms），
 # 350ms 足以区分，又不会让单击感觉拖沓。
 TIMER_SINGLE_CLICK = 1
+TIMER_POINTER = 2             # 精准鼠标的移动步进（每 16ms 一步）
 _PENDING_CLICK = False
 AUTOSTART_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_NAME = "G10S-Remote"
@@ -127,6 +134,8 @@ ALT_TAB_KEEP = STAGE_KEEP_MODS | {0x09, 0x25, 0x26, 0x27, 0x28}
 VK_MUTE = 0xAD                # 遥控器「静音」键（消费者页 0x00E2）
 VK_UP = 0x26
 VK_DOWN = 0x28
+VK_LEFT = 0x25
+VK_RIGHT = 0x27
 # 键位调整新增
 VK_SHIFT = 0x10
 VK_INSERT = 0x2D
@@ -442,6 +451,84 @@ def tap_mouse(button):
         time.sleep(0.01)
 
 
+# ---------------- 精准鼠标（mouse_move 动作） ----------------
+# 为什么不借系统的键盘重复：重复有 250–500ms 首延迟，重复率还是控制面板里的
+# 全局设置（默认约 30 次/秒）—— 等于让另一个软件的设置决定瞄准速度。这里自己
+# 按 16ms 走一步：按下即动、松开即停，速度只由页面里的 pointer 参数决定。
+POINTER_INTERVAL_MS = 16
+_PTR = {"keys": {}, "t0": 0.0, "acc": [0.0, 0.0], "timer": 0, "params": None}
+
+
+def pointer_stop_all():
+    """停掉正在进行的移动。切模式、改配置、退出都必须走这里 ——
+    否则「按着方向键切走」会留下一只永远在滑的鼠标。"""
+    if _PTR["timer"] and HWND:
+        u32.KillTimer(HWND, TIMER_POINTER)
+    _PTR["timer"] = 0
+    _PTR["keys"].clear()
+    _PTR["t0"] = 0.0
+    _PTR["acc"][0] = _PTR["acc"][1] = 0.0
+
+
+def pointer_press(vk, direction):
+    """方向键按下。系统重复会把同一次按住报很多遍，只有第一遍算数。"""
+    if vk in _PTR["keys"]:
+        return
+    if not _PTR["keys"]:
+        _PTR["t0"] = time.time()      # 加速从「这一下真正按下去」开始算
+        _PTR["params"] = custom_mode.pointer_params(CUSTOM_CFG, custom_page_of() or 0)
+    _PTR["keys"][vk] = direction
+    if not _PTR["timer"] and HWND:
+        _PTR["timer"] = u32.SetTimer(HWND, TIMER_POINTER, POINTER_INTERVAL_MS, None)
+
+
+def pointer_release(vk):
+    _PTR["keys"].pop(vk, None)
+    if not _PTR["keys"]:
+        pointer_stop_all()
+
+
+def pointer_step_px(cfg, elapsed_ms):
+    """按住 elapsed_ms 之后，一步（16ms）该走多少像素；可以小于 1。
+
+    在初始速度与最终速度之间线性插值，到 accel_ms 就封顶 —— 不封顶的话按住
+    十秒之后光标会飞出去，用户想停也停不住。
+    """
+    span = max(1, int(cfg["accel_ms"]))
+    k = min(1.0, max(0.0, elapsed_ms) / span)
+    speed = cfg["speed"] + (cfg["speed_max"] - cfg["speed"]) * k
+    return speed * (POINTER_INTERVAL_MS / 1000.0)
+
+
+def pointer_tick():
+    """定时器每一步：按「已经按住多久」在初始/最终速度之间线性插值。"""
+    keys = _PTR["keys"]
+    if not keys:
+        pointer_stop_all()
+        return
+    cfg = _PTR["params"] or custom_mode.pointer_params(CUSTOM_CFG, custom_page_of() or 0)
+    step = pointer_step_px(cfg, (time.time() - _PTR["t0"]) * 1000.0)
+    dx = dy = 0.0
+    for direction in keys.values():
+        ux, uy = custom_mode.MOUSE_DIRS.get(direction, (0, 0))
+        dx += ux * step
+        dy += uy * step
+    if dx and dy:
+        # 两轴同时有位移时归一化，否则按住两颗键走斜线会比直线快 41%
+        dx *= 0.7071067811865476
+        dy *= 0.7071067811865476
+    _PTR["acc"][0] += dx
+    _PTR["acc"][1] += dy
+    mx, my = int(_PTR["acc"][0]), int(_PTR["acc"][1])
+    if not mx and not my:
+        return                         # 慢速时可能连续几步都不到 1 像素
+    _PTR["acc"][0] -= mx
+    _PTR["acc"][1] -= my
+    pt = wintypes.POINT()
+    if u32.GetCursorPos(ctypes.byref(pt)):
+        u32.SetCursorPos(pt.x + mx, pt.y + my)
+
+
 def press_action_mods(mods):
     """只按下不是物理按住的修饰键；返回我们真正注入的那些，供之后精确松开。"""
     injected = []
@@ -488,6 +575,8 @@ def page_actions(table):
 def apply_custom_config(cfg):
     """说明页保存配置后的回调：热更新映射、刷新托盘，并处理「关掉开关时人还在该页」。"""
     install_custom_actions(cfg)
+    # 参数可能刚被改过（速度/加速），把正在走的移动停掉，下次按下按新参数算。
+    pointer_stop_all()
     i = custom_page_of()
     if i is not None and not custom_mode.page_enabled(CUSTOM_CFG, i):
         set_mode("edit")
@@ -552,6 +641,11 @@ def run_action(act, quiet=False, fast=False):
             tap_mouse(button)
         finally:
             release_action_mods(injected)
+    elif kind == "mouse_move":
+        # 移动由钩子里的 pointer_press / pointer_release 驱动（要知道是哪颗键在按
+        # 才能正确松开）。走到这里说明是组合动作里的移动，没有「按住」语义 ——
+        # 不动比动一下更不意外。
+        return
     elif kind == "copy":
         tap_copy()
     elif kind == "paste":
@@ -714,6 +808,9 @@ def set_mode(mode):
     # 切模式时连发必须停：否则旧模式的动作会在新模式里继续发
     stop_volume_repeat("切换模式")
     end_volume_session()
+    # 同理，正在走的方向键移动也要停：新模式下这颗键多半已经不是「移动」了，
+    # 不停的话鼠标会一直滑到用户松手为止。
+    pointer_stop_all()
     KEY_MODE = mode
     log("已切换到：%s" % mode_text())
     refresh_tray()
@@ -1990,6 +2087,14 @@ def low_level_proc(n_code, w_param, l_param):
             return 1
         act = KEY_ACTIONS_BY_MODE.get(KEY_MODE, {}).get(kb.vkCode)
         if act is not None:
+            if act[0] == "mouse_move":
+                # 鼠标移动要知道「现在哪几颗键还按着」，所以按下与松开都在钩子里
+                # 登记；不注入、也不转给消息循环 —— 每一步由定时器发。
+                if w_param in (0x0100, 0x0104):
+                    pointer_press(kb.vkCode, act[1])
+                else:
+                    pointer_release(kb.vkCode)
+                return 1
             # 不在这里做注入：钩子回调有 300ms 超时限制（超时会被系统静默摘除），
             # 转给消息循环处理，回调立刻返回。
             if w_param in (0x0100, 0x0104):        # WM_KEYDOWN / WM_SYSKEYDOWN
@@ -2062,6 +2167,14 @@ def wndproc(hwnd, msg, wparam, lparam):
         if _PENDING_CLICK:
             _PENDING_CLICK = False
             toggle_mode()
+        return 0
+    if msg == WM_TIMER and wparam == TIMER_POINTER:
+        try:
+            pointer_tick()
+        except Exception as e:
+            # 出错就整个停下：留着定时器会一直报错，而鼠标可能已经卡在半路。
+            log("鼠标移动出错，已停止: %r" % (e,))
+            pointer_stop_all()
         return 0
     if msg == WM_APP_RC_RBTN:
         # 鼠标钩子吞下了一次右键，主线程在这里等报文到齐（约 1-3ms）再判来源
@@ -3334,6 +3447,7 @@ def main():
     _WORK_Q.put(None)
     alt_tab_commit("退出")
     VOICE.release("退出")
+    pointer_stop_all()           # 正在走的移动先停，别让鼠标留在滑动状态
     remove_tray()
     if CONTROL is not None:
         CONTROL.stop()

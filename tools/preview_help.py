@@ -18,13 +18,18 @@ import custom_mode  # noqa: E402
 SAMPLE = {
     "schema": 2,
     "pages": [
-        {"name": "躺床追剧", "enabled": True, "icon": "", "bindings": {
+        {"name": "躺床追剧", "enabled": True, "icon": "",
+         # 精准鼠标的手感参数：整页一份，卡片上的两个框共享它
+         "pointer": {"speed": 220, "speed_max": 880},
+         "bindings": {
             "vk:0x22": {"actions": [{"kind": "key", "mods": [17], "vk": 0xBB}]},
             "consumer:0xCF": {"actions": [{"kind": "voice", "mods": [17], "vk": 0x5B}]},
             "vk:0x21": {"actions": [{"kind": "key", "mods": [], "vk": 0x0D}]},
+            # 真的「鼠标移动」：方向键按住即持续移动光标
+            "vk:0x26": {"actions": [{"kind": "mouse_move", "direction": "up"}]},
             # 下面两条故意用「更新版本才有的东西」：规整后会被搬进 unrecognized，
             # 用来肉眼核对虚线卡片与页头那句提示（阶段 2 的呈现）
-            "vk:0x26": {"actions": [{"kind": "mouse_move", "direction": "up"}]},
+            "vk:0x27": {"actions": [{"kind": "macro", "steps": []}]},
             "vk:0x9999": {"actions": [{"kind": "key", "mods": [], "vk": 0x41}]},
         }},
         {"name": "自定义 2", "enabled": False, "icon": "", "bindings": {
