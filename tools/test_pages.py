@@ -198,6 +198,24 @@ def main():
           tbl.get(0x5D))
     check("页 2 动作表为空", custom_mode.build_tables(cfg, 1)[0] == {})
 
+    print("[7] DEL 键：设备实际发的是退格码（实测 0x08 / sc 0x0E）")
+    src = custom_mode.SOURCE_BY_ID["vk:0x2E"]
+    check("SOURCES 里 DEL 的 code 已改成 0x08", src["code"] == 0x08, src["code"])
+    cfg = custom_mode.normalize_config({"schema": 2, "pages": [
+        {"name": "白板模式", "enabled": True,
+         "bindings": {"vk:0x2E": {"actions": [
+             {"kind": "key", "mods": [], "vk": 0x2E}]}}},
+        {"name": "自定义 2", "enabled": False, "bindings": {}},
+    ]})
+    tbl = custom_mode.build_tables(cfg, 0)[0]
+    check("配了 DEL 以后动作落在 0x08 上", 0x08 in tbl, sorted(tbl))
+    check("不再挂在写错的 0x2E 上", 0x2E not in tbl, sorted(tbl))
+    check("动作内容对得上", tbl.get(0x08) == ("chord", ((), 0x2E), "DEL → Delete"),
+          tbl.get(0x08))
+    binds, _ = custom_mode._normalize_bindings(
+        {"vk:0x08": {"actions": [{"kind": "key", "mods": [], "vk": 0x2E}]}})
+    check("导入时 vk:0x08 也认成同一颗（规范 6.5）", "vk:0x2E" in binds, list(binds))
+
     srv.stop()
     print()
     print("通过 %d 项，失败 %d 项" % (ok_count, len(fail)))

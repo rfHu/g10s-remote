@@ -31,7 +31,10 @@ SOURCES = [
     {"id": "vk:0x28",        "label": "下",         "channel": "vk",       "code": 0x28},
     {"id": "vk:0x25",        "label": "左",         "channel": "vk",       "code": 0x25},
     {"id": "vk:0x27",        "label": "右",         "channel": "vk",       "code": 0x27},
-    {"id": "vk:0x2E",        "label": "DEL",        "channel": "vk",       "code": 0x2E},
+    # 键身丝印是 DEL，但设备实际发的是**键盘页 Backspace**（VK 0x08 / sc 0x0E，
+    # 2026-12-11 用 Raw Input 抓到原始报文，不是 Delete 的 0x4C）。
+    # id 仍写 vk:0x2E：改 id 会让用户已导出的方案文件立刻失效（规范 6.5）。
+    {"id": "vk:0x2E",        "label": "DEL",        "channel": "vk",       "code": 0x08},
     {"id": "consumer:0x41",  "label": "OK（飞鼠关）", "channel": "consumer", "code": 0x41},
     {"id": "consumer:0xCF",  "label": "麦克风",     "channel": "consumer", "code": 0xCF},
     {"id": "consumer:0xE9",  "label": "音量+",      "channel": "consumer", "code": 0xE9},
@@ -39,6 +42,11 @@ SOURCES = [
     {"id": "mouse:left",     "label": "OK（飞鼠开）", "channel": "mouse",    "code": 0x01},
 ]
 SOURCE_BY_ID = {s["id"]: s for s in SOURCES}
+
+# 旧标识别名：导入时按「同一个 id」处理，导出时一律写规范 id。
+# 现在只有一个：1.0.0~1.1.0 的 DEL 写错了底层码，若有人把 `vk:0x08` 写进方案文件，
+# 也认成 DEL 这颗键（规范 6.5「把旧码也认成同一个 id」）。
+SOURCE_ALIAS = {"vk:0x08": "vk:0x2E"}
 
 # ---------------- 自定义页（固定两页）----------------
 # 页数是写死的：不做增删，页序号同时就是「第几个自定义模式」。
@@ -1150,12 +1158,17 @@ def _normalize_bindings(raw_bindings, carried=None, report=None):
     carry_actions, carry_bindings = {}, {}
     if isinstance(carried, dict):
         if isinstance(carried.get("actions"), dict):
-            carry_actions = {k: v for k, v in carried["actions"].items()
+            carry_actions = {SOURCE_ALIAS.get(k, k): v
+                             for k, v in carried["actions"].items()
                              if isinstance(v, list)}
         if isinstance(carried.get("bindings"), dict):
-            carry_bindings = {k: v for k, v in carried["bindings"].items()
+            carry_bindings = {SOURCE_ALIAS.get(k, k): v
+                              for k, v in carried["bindings"].items()
                               if isinstance(v, dict)}
-    raw = dict(raw_bindings) if isinstance(raw_bindings, dict) else {}
+    raw = {}
+    if isinstance(raw_bindings, dict):
+        for k, v in raw_bindings.items():
+            raw[SOURCE_ALIAS.get(k, k)] = v
     # 规则①自愈：上一轮不认识的源键，这一轮可能已经认识了，先放回输入
     for src_id, entry in carry_bindings.items():
         if src_id not in raw:
