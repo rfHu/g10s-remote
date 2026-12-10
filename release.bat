@@ -71,7 +71,7 @@ REM ---------- 4. 结束残留进程 ----------
 echo.
 echo 结束还开着的 G10S-Remote 进程...
 set "ALIVE="
-for /f "usebackq delims=" %%p in (`powershell -NoProfile -Command "Get-Process G10S-Remote* -ErrorAction SilentlyContinue ^| ForEach-Object { $_.Id }"`) do (
+for /f "usebackq delims=" %%p in (`powershell -NoProfile -Command "(Get-Process 'G10S-Remote*' -ErrorAction SilentlyContinue).Id"`) do (
   echo   结束 PID %%p
   taskkill /F /PID %%p >nul 2>nul
   set "ALIVE=1"
