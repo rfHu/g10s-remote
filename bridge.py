@@ -1005,15 +1005,15 @@ def tap_key(vk, extra=0, ext=False):
 # 这张表由 main() 填充。
 KEY_ACTIONS_BY_MODE = {"edit": {}, "watch": {}, "precise": {}, "custom1": {}, "custom2": {}}
 
-# 精准鼠标模式：定点瞄准用。方向键按住持续移动、PgUp/PgDn 滚轮、返回/长返回给
-# 中键与右键、OK 给左键 —— 全套鼠标操作不离开遥控器。
+# 精准鼠标模式：定点瞄准用。方向键按住持续移动、PgUp/PgDn 滚轮、返回给 Esc、
+# 长按返回给右键、OK 给左键 —— 光标与确认/取消都在遥控器上，不必开飞鼠。
 # 手感参数（下面 PRESET_PRECISE_POINTER）是实测调出来的：慢起步、600ms 内加速到
 # 10 倍，按住能扫屏、轻点只挪几个像素。
 # 数字单位是「屏宽百分比/秒」，与屏幕分辨率无关（见方案规范 11.2）。
 PRESET_PRECISE_POINTER = {"speed": 10, "speed_max": 100, "accel_ms": 600}
 PRESET_PRECISE_KEYS = {
     VK_MEDIA_PLAY_PAUSE: ("chord", ((VK_LWIN,), VK_Q), "播放键 → Win+Q（Windows 搜索）"),
-    VK_BROWSER_BACK: ("button", ((), "middle"), "返回键 → 鼠标中键"),
+    VK_BROWSER_BACK: ("key", VK_ESCAPE, "返回键 → Esc（取消 / 关掉弹窗）"),
     VK_BROWSER_HOME: ("right_click", None, "长按返回 → 鼠标右键"),
     VK_PRIOR: ("wheel", ((), WHEEL_DELTA), "PgUp → 滚轮向上"),
     VK_NEXT: ("wheel", ((), -WHEEL_DELTA), "PgDn → 滚轮向下"),

@@ -66,9 +66,9 @@ def main():
     legal = {"key", "chord", "wheel", "button", "right_click", "mouse_move"}
     check("没有 run_action 不认识的种类",
           {v[0] for v in keys.values()} <= legal, {v[0] for v in keys.values()})
-    check("返回键 → 中键",
-          keys[bridge.VK_BROWSER_BACK][0] == "button"
-          and keys[bridge.VK_BROWSER_BACK][1][1] == "middle",
+    check("返回键 → Esc",
+          keys[bridge.VK_BROWSER_BACK][0] == "key"
+          and keys[bridge.VK_BROWSER_BACK][1] == bridge.VK_ESCAPE,
           keys[bridge.VK_BROWSER_BACK])
     check("长按返回 → 右键", keys[bridge.VK_BROWSER_HOME][0] == "right_click")
     check("PgUp/PgDn 滚轮方向相反",
@@ -100,8 +100,8 @@ def main():
     check("PgUp 搬成滚轮",
           b.get("vk:0x21", {}).get("actions", [{}])[0].get("kind") == "wheel",
           b.get("vk:0x21"))
-    check("返回键搬成中键",
-          b.get("vk:0xA6", {}).get("actions", [{}])[0].get("button") == "middle",
+    check("返回键搬成 Esc",
+          b.get("vk:0xA6", {}).get("actions", [{}])[0].get("vk") == bridge.VK_ESCAPE,
           b.get("vk:0xA6"))
     check("OK 搬成左键",
           b.get("consumer:0x41", {}).get("actions", [{}])[0].get("button") == "left",

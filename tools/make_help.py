@@ -165,7 +165,7 @@ WATCH_RIGHT = [
 PRECISE_LEFT = [
     ("power", "电源", "—", "红外信号，蓝牙连接下无效", "off"),
     ("play", "播放", "Win+Q", "打开 Windows 搜索", "on"),
-    ("ret", "返回", "鼠标中键", "单击中键；按住稍久松开 → 鼠标右键", "on"),
+    ("ret", "返回", "Esc", "单击 Esc（取消 / 关掉弹窗）；按住稍久松开 → 鼠标右键", "on"),
     ("pgpair", "PgUp / PgDn", "滚轮向上 / 向下", "滚动页面，一格一格滚", "on"),
     ("lamp", "灯泡", "回车", "确认输入框里的内容", "on"),
 ]
@@ -790,7 +790,7 @@ TPL = """<!DOCTYPE html>
   </section>
 
   <section id="p3b">
-    <p class="lead">躺着点小目标用：<b>方向键按住就移动光标</b>，轻点只挪几像素、按住会一路加速；OK 是鼠标左键，返回给中键，长按返回给右键。整套鼠标操作都在遥控器上，不必开飞鼠。</p>
+    <p class="lead">躺着点小目标用：<b>方向键按住就移动光标</b>，轻点只挪几像素、按住会一路加速；OK 是鼠标左键，返回是 Esc，长按返回给右键。整套鼠标操作都在遥控器上，不必开飞鼠。</p>
     <button type="button" class="mode-jump" data-mode="precise">切换至精准鼠标模式</button>
     <div class="stage" data-mode="precise">
       <div class="side left">{{CARDS_PRECISE_LEFT}}</div>
