@@ -410,7 +410,7 @@
 </head>
 <body>
 <header class="topbar"><div class="topbar-inner">
-  <h1>G10S 遥控器按键说明 <span class="ver">v1.1.0-pre</span></h1>
+  <h1>G10S 遥控器按键说明 <span class="ver">v1.1.0</span></h1>
   <p class="sub">同一批按键在不同模式下做不同的事 · 把鼠标移到卡片上可高亮对应按键</p>
   <nav>
     <button class="on" data-t="p1">模式切换</button>
@@ -782,7 +782,14 @@
   <section id="p7">
     <div class="changelog">
       <p class="lead">按版本倒序记录每次更新，完整历史见仓库的 CHANGELOG.md。</p>
-      <div class="ver-block"><div class="ver-head"><span class="ver-tag">v1.0.0</span><span class="ver-date">2026-12-09</span></div><ul><li><strong>这是第一个正式版</strong>：四个模式、两页自定义、方案导出导入都已闭合。原计划的 v0.0.9 没有发布过，内容全部并进这一版</li>
+      <div class="ver-block"><div class="ver-head"><span class="ver-tag">v1.1.0</span><span class="ver-date">2026-12-10</span></div><ul><li>新增<strong>精准鼠标模式</strong>（第三个固定模式，托盘图标是青底准星）：躺床上点小目标用。方向键<strong>按住就持续移动</strong>光标 —— 轻点只挪几像素，按住会一路加速；<strong>OK 键是鼠标左键</strong>，返回键是 Esc（取消、关掉弹窗），<strong>长按返回</strong>是鼠标右键，PgUp / PgDn 滚轮，灯泡仍是回车，播放键打开 Windows 搜索，麦克风仍是语音输入。整套鼠标操作都在遥控器上，不必开飞鼠</li>
+<li>移动速度按<strong>屏宽百分比</strong>算：起步每秒扫过屏宽 10%，按住 0.6 秒升到 100%。微调时慢、长距离时不用等；换分辨率或改显示缩放，手感不变</li>
+<li>自定义页的动作下拉里新增<strong>鼠标移动（上 / 下 / 左 / 右）</strong>：按住持续移动，与精准鼠标模式同一档速度，只需要选方向</li>
+<li>说明页新增<strong>「精准鼠标模式」页签</strong>和遥控器连线图，模式概览改成五张卡片</li>
+<li>新增<strong>复制到本页</strong>：自定义页的工具栏可以选「另一页」或「对话 / 观看 / 精准鼠标模式」，把这整套键位一键搬过来；覆盖前自动存快照，搬错了能撤销</li>
+<li>导入<strong>不再静默丢设置</strong>：来自更新版本的按键与动作会<strong>原样保留</strong>（本版本不执行，但再导出时一起带走），状态条会说明有几条来自更新版本、几条真的无法识别</li>
+<li>导出文件名<strong>带上平台</strong>（如 <code>白板模式-win.g10s.json</code>），以后跨平台不用再猜文件来自哪台机器</li></ul></div>
+<div class="ver-block"><div class="ver-head"><span class="ver-tag">v1.0.0</span><span class="ver-date">2026-12-09</span></div><ul><li><strong>这是第一个正式版</strong>：四个模式、两页自定义、方案导出导入都已闭合。原计划的 v0.0.9 没有发布过，内容全部并进这一版</li>
 <li>新增<strong>导出方案 / 导入方案</strong>：每页顶部工具条多两个按钮，把这一页的键位、备注、页面名字和图标存成一个 <code>&lt;页名&gt;.g10s.json</code> 文件，换台机器或重装程序后导入即可恢复</li>
 <li><strong>两个自定义页通用</strong>：文件里不记页码，在哪一页点导入就进哪一页 —— 白板模式导出的文件可以直接导入股市模式，反过来也一样</li>
 <li>文件是<strong>明文 JSON</strong>，记事本就能打开查看、备份或手改；里面不含路径、用户名、设备信息，可以放心发给别人</li>
