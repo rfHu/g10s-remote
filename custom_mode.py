@@ -785,7 +785,7 @@ def restore_page(cfg, i, snap):
 # KEY_ACTIONS_BY_MODE），这里绝不抄第二份 —— 由 bridge 通过 on_preset_copy
 # 回调把「它此刻实际在做什么」转成 bindings 传进来。两处各抄一份对照表，
 # 改了一边忘了另一边，就会变成「复制过来的和模式里真正跑的不一样」。
-COPY_PRESETS = {"edit": "对话模式", "watch": "观看模式"}
+COPY_PRESETS = {"edit": "对话模式", "watch": "观看模式", "precise": "精准鼠标模式"}
 
 
 def _future_count(page):

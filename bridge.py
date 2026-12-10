@@ -74,6 +74,7 @@ MENU_MODE_EDIT = 1005
 MENU_MODE_WATCH = 1006
 MENU_MODE_CUSTOM1 = 1008
 MENU_MODE_CUSTOM2 = 1009
+MENU_MODE_PRECISE = 1010
 MF_STRING, MF_CHECKED, MF_SEPARATOR, MF_POPUP = 0x0000, 0x0008, 0x0800, 0x0010
 MF_GRAYED = 0x0002               # 置灰且不可点（自定义模式未开启时用）
 
@@ -122,6 +123,7 @@ VK_BROWSER_HOME = 0xAC        # 「返回」键长按时固件改发 AC Home(0x0
 VK_APPS = 0x5D                # 遥控器「菜单/灯泡」键（Applications 键）
 VK_CONTROL = 0x11
 VK_N = 0x4E                   # N（Ctrl+N 新建对话）
+VK_Q = 0x51                   # Q（Win+Q 打开 Windows 搜索）
 VK_OEM_4 = 0xDB               # [
 VK_OEM_6 = 0xDD               # ]
 
@@ -149,10 +151,10 @@ MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP = 0x0008, 0x0010
 MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP = 0x0020, 0x0040
 WHEEL_DELTA = 120
 WHEEL_MIN_INTERVAL = 0.15     # 滚轮最小间隔：按住时系统约 30 次/秒地催，不节流会缩到底
-MODE_ORDER = ("edit", "watch", "custom1", "custom2")
+MODE_ORDER = ("edit", "watch", "precise", "custom1", "custom2")
 # 自定义页的显示名不在这里：它存在配置里，改名要立刻全处生效
-MODE_LABEL = {"edit": "对话模式", "watch": "观看模式"}
-KEY_MODE = "edit"             # edit=对话；watch=观看；custom1/custom2=两个自定义页
+MODE_LABEL = {"edit": "对话模式", "watch": "观看模式", "precise": "精准鼠标模式"}
+KEY_MODE = "edit"             # edit=对话；watch=观看；precise=精准鼠标；custom1/custom2=自定义页
 CUSTOM_CFG = custom_mode.default_config()   # 启动时由 load_config() 覆盖
 # 两张自定义页的动作表，键是模式 id，互不相干
 CUSTOM_CONSUMER_ACTIONS = {pid: {} for pid in custom_mode.PAGE_IDS}  # usage -> action
@@ -485,13 +487,28 @@ def pointer_screen_width():
     return w if w > 0 else 1920        # 取不到就按最常见的 1080p 屏宽算，别让移动失灵
 
 
+def pointer_params_now():
+    """当前模式该用哪套手感参数。
+
+    精准鼠标是固定模式，参数写死在 PRESET_PRECISE_POINTER；自定义页读自己那页的
+    page.pointer；其余模式没有移动动作，给一份默认值即可（不要退回页 1 的参数，
+    否则「页 1 调过速度」会悄悄影响到别的模式）。
+    """
+    if KEY_MODE == "precise":
+        return dict(PRESET_PRECISE_POINTER)
+    i = custom_page_of()
+    if i is None:
+        return dict(custom_mode.POINTER_DEFAULTS)
+    return custom_mode.pointer_params(CUSTOM_CFG, i)
+
+
 def pointer_press(vk, direction):
     """方向键按下。系统重复会把同一次按住报很多遍，只有第一遍算数。"""
     if vk in _PTR["keys"]:
         return
     if not _PTR["keys"]:
         _PTR["t0"] = time.time()      # 加速从「这一下真正按下去」开始算
-        _PTR["params"] = custom_mode.pointer_params(CUSTOM_CFG, custom_page_of() or 0)
+        _PTR["params"] = pointer_params_now()
         # 屏宽在按下这一刻定下来走完整段：中途改分辨率/换缩放的概率极低，
         # 但每步都读一次会让「正按着时系统切了缩放」把速度跳一下。
         _PTR["width"] = pointer_screen_width()
@@ -526,7 +543,7 @@ def pointer_tick():
     if not keys:
         pointer_stop_all()
         return
-    cfg = _PTR["params"] or custom_mode.pointer_params(CUSTOM_CFG, custom_page_of() or 0)
+    cfg = _PTR["params"] or pointer_params_now()
     step = pointer_step_px(cfg, (time.time() - _PTR["t0"]) * 1000.0, _PTR["width"])
     dx = dy = 0.0
     for direction in keys.values():
@@ -684,8 +701,11 @@ def mode_text():
 
 
 def allowed_modes():
-    """快捷切换（静音键 / 托盘左键）能到达的模式。"""
-    modes = ["edit", "watch"]
+    """快捷切换（静音键 / 托盘左键）能到达的模式。
+
+    精准鼠标是内置模式，不占自定义页的「允许切换」开关，永远在圈里。
+    """
+    modes = ["edit", "watch", "precise"]
     for i, pid in enumerate(custom_mode.PAGE_IDS):
         if custom_mode.page_enabled(CUSTOM_CFG, i):
             modes.append(pid)
@@ -700,7 +720,7 @@ def preset_copy_bindings(mode):
     不一样」，而这种错只有用户按下去才发现。表里表达不了的三处（麦克风、OK、
     观看模式的上/下键）在下面单独补，降级点写进 notes，确认框会原样转述。
     """
-    if CFG is None or mode not in ("edit", "watch"):
+    if CFG is None or mode not in ("edit", "watch", "precise"):
         return None
     out, notes = {}, []
     by_vk = {s["code"]: s["id"] for s in custom_mode.SOURCES if s["channel"] == "vk"}
@@ -717,6 +737,14 @@ def preset_copy_bindings(mode):
                 {"kind": "key", "mods": list(target[0]), "vk": target[1]})
         elif kind == "right_click":
             act = custom_mode.normalize_action({"kind": "button", "button": "right"})
+        elif kind == "button":
+            act = custom_mode.normalize_action(
+                {"kind": "button", "mods": list(target[0]), "button": target[1]})
+        elif kind == "wheel":
+            act = custom_mode.normalize_action(
+                {"kind": "wheel", "mods": list(target[0]), "delta": target[1]})
+        elif kind == "mouse_move":
+            act = custom_mode.normalize_action({"kind": "mouse_move", "direction": target})
         else:
             act = None
         put(by_vk.get(vk), act)
@@ -736,8 +764,12 @@ def preset_copy_bindings(mode):
     else:
         notes.append("语音输入已关闭（--no-voice），麦克风键没有可复制的内容")
 
-    # OK 键：固定模式里是 Alt+Tab 状态机（按住不放能选窗口），自定义页只能注入一次。
-    if CFG.ok_mode == "alt-tab":
+    # OK 键：精准鼠标里就是鼠标左键；对话/观看是 Alt+Tab 状态机（按住不放能选窗口），
+    # 自定义页只能注入一次。
+    if mode == "precise":
+        put("consumer:0x41", custom_mode.normalize_action(
+            {"kind": "button", "button": "left"}))
+    elif CFG.ok_mode == "alt-tab":
         put("consumer:0x41", custom_mode.normalize_action(
             {"kind": "key", "mods": [custom_mode.VK_MENU], "vk": VK_TAB}))
         notes.append("OK 键只复制为「按一次 Alt+Tab」：固定模式里按住不放能选窗口，"
@@ -747,7 +779,11 @@ def preset_copy_bindings(mode):
             {"kind": "key", "mods": [], "vk": VK_RETURN}))
     else:
         notes.append("OK 键当前设为「不处理」，没有可复制的内容")
-    return {"bindings": out, "notes": notes}
+    out_scheme = {"bindings": out, "notes": notes}
+    if mode == "precise":
+        # 手感参数是这套键位的一部分：「复制过来但速度还是页里原来那个」等于没复制。
+        out_scheme["pointer"] = dict(PRESET_PRECISE_POINTER)
+    return out_scheme
 
 
 # 上次所处的模式单独存一个文件：config.json 是说明页整体覆盖保存的，
@@ -967,7 +1003,29 @@ def tap_key(vk, extra=0, ext=False):
 # 不在当前模式表里的键一律放行 —— 于是「观看模式下播放键恢复原生」这类需求
 # 不再需要单独的放行判断，往表里少写一行即可。
 # 这张表由 main() 填充。
-KEY_ACTIONS_BY_MODE = {"edit": {}, "watch": {}, "custom1": {}, "custom2": {}}
+KEY_ACTIONS_BY_MODE = {"edit": {}, "watch": {}, "precise": {}, "custom1": {}, "custom2": {}}
+
+# 精准鼠标模式：定点瞄准用。方向键按住持续移动、PgUp/PgDn 滚轮、返回/长返回给
+# 中键与右键、OK 给左键 —— 全套鼠标操作不离开遥控器。
+# 手感参数（下面 PRESET_PRECISE_POINTER）是实测调出来的：慢起步、600ms 内加速到
+# 10 倍，按住能扫屏、轻点只挪几个像素。
+# 数字单位是「屏宽百分比/秒」，与屏幕分辨率无关（见方案规范 11.2）。
+PRESET_PRECISE_POINTER = {"speed": 10, "speed_max": 100, "accel_ms": 600}
+PRESET_PRECISE_KEYS = {
+    VK_MEDIA_PLAY_PAUSE: ("chord", ((VK_LWIN,), VK_Q), "播放键 → Win+Q（Windows 搜索）"),
+    VK_BROWSER_BACK: ("button", ((), "middle"), "返回键 → 鼠标中键"),
+    VK_BROWSER_HOME: ("right_click", None, "长按返回 → 鼠标右键"),
+    VK_PRIOR: ("wheel", ((), WHEEL_DELTA), "PgUp → 滚轮向上"),
+    VK_NEXT: ("wheel", ((), -WHEEL_DELTA), "PgDn → 滚轮向下"),
+    VK_UP: ("mouse_move", "up", "方向键上 → 鼠标向上"),
+    VK_DOWN: ("mouse_move", "down", "方向键下 → 鼠标向下"),
+    VK_LEFT: ("mouse_move", "left", "方向键左 → 鼠标向左"),
+    VK_RIGHT: ("mouse_move", "right", "方向键右 → 鼠标向右"),
+    VK_APPS: ("key", VK_RETURN, "灯泡键 → 回车"),
+}
+# 常量表，进来就装好：不需要等 main()（否则任何在 main 之前读映射表的地方——
+# 比如自测脚本、复制到本页——看到的都是空表）。
+KEY_ACTIONS_BY_MODE["precise"].update(PRESET_PRECISE_KEYS)
 
 # 只吃掉原生行为、动作另走一条路的源键。
 # 静音键归此类：它的切换动作改由消费者页报文（0x00E2）触发。
@@ -2020,7 +2078,12 @@ def on_raw_input(lparam):
             # 与钩子里的收尾保持一致：只结束语音，OK 本身的动作不执行。
             VOICE.release("被 OK 键打断")
             return
-        if CFG.ok_mode == "alt-tab":
+        if KEY_MODE == "precise":
+            # 精准鼠标：飞鼠关时 OK 就是左键 —— 这个模式下用户要的是「不离开
+            # 遥控器也能点」，Alt+Tab 与回车在别的模式里已经有了。
+            tap_mouse("left")
+            log("OK 键 → 鼠标左键（精准鼠标模式）")
+        elif CFG.ok_mode == "alt-tab":
             if ALT_TAB_ARMED:
                 alt_tab_commit("再次按下")
             else:
@@ -2488,7 +2551,8 @@ def tray_icon_handle(icon_name=None):
             return _load_icon_file(uploaded)
         return _load_builtin_icon(_TRAY_CUSTOM_BUILTIN[i])
     return _load_builtin_icon({"edit": "app-dialog.ico",
-                               "watch": "app-watch.ico"}.get(KEY_MODE, "app-dialog.ico"))
+                               "watch": "app-watch.ico",
+                               "precise": "app-precise.ico"}.get(KEY_MODE, "app-dialog.ico"))
 
 
 def add_tray(hwnd):
@@ -2837,8 +2901,10 @@ def show_tray_menu(hwnd):
         if sub:
             edit_flags = MF_STRING | (MF_CHECKED if KEY_MODE == "edit" else 0)
             watch_flags = MF_STRING | (MF_CHECKED if KEY_MODE == "watch" else 0)
+            precise_flags = MF_STRING | (MF_CHECKED if KEY_MODE == "precise" else 0)
             u32.AppendMenuW(sub, edit_flags, MENU_MODE_EDIT, "对话模式")
             u32.AppendMenuW(sub, watch_flags, MENU_MODE_WATCH, "观看模式")
+            u32.AppendMenuW(sub, precise_flags, MENU_MODE_PRECISE, "精准鼠标模式")
             # 每次弹菜单都现读页名：改名后不需要重启，下一次右键就是新名字
             for i, (pid, menu_id) in enumerate(zip(custom_mode.PAGE_IDS,
                                                    (MENU_MODE_CUSTOM1, MENU_MODE_CUSTOM2))):
@@ -2882,6 +2948,8 @@ def handle_menu(cmd):
         set_mode("edit")
     elif cmd == MENU_MODE_WATCH:
         set_mode("watch")
+    elif cmd == MENU_MODE_PRECISE:
+        set_mode("precise")
     elif cmd == MENU_MODE_CUSTOM1:
         set_mode("custom1")
     elif cmd == MENU_MODE_CUSTOM2:
@@ -3350,6 +3418,7 @@ def main():
     watch[VK_NEXT] = ("chord", ((VK_CONTROL, VK_SHIFT), VK_TAB),
                       "PgDn → Ctrl+Shift+Tab（上一个标签页）")
 
+
     if CFG.silent_key == "mode" and not CFG.keep_mute_native:
         # 动作改由消费者页 0x00E2 触发（见 on_raw_input），钩子这边只负责吃掉原生 0xAD
         INTERCEPT_ONLY.add(VK_MUTE)
@@ -3415,7 +3484,7 @@ def main():
     hook = None
     if any(KEY_ACTIONS_BY_MODE.values()) or INTERCEPT_ONLY:
         hook = install_hook()
-        for m, label in (("edit", "对话"), ("watch", "观看")):
+        for m, label in (("edit", "对话"), ("watch", "观看"), ("precise", "精准鼠标")):
             for src, (kind, target, text) in KEY_ACTIONS_BY_MODE[m].items():
                 log("已映射[%s] 0x%02X → %s" % (label, src, text))
         for src in sorted(INTERCEPT_ONLY):

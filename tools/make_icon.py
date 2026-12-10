@@ -16,6 +16,7 @@ OUT_DIALOG_ICO = os.path.join(ROOT, "app-dialog.ico")
 OUT_WATCH_ICO = os.path.join(ROOT, "app-watch.ico")
 OUT_CUSTOM1_ICO = os.path.join(ROOT, "app-custom-1.ico")
 OUT_CUSTOM2_ICO = os.path.join(ROOT, "app-custom-2.ico")
+OUT_PRECISE_ICO = os.path.join(ROOT, "app-precise.ico")
 OUT_PNG = os.path.join(ROOT, "app-preview.png")
 SIZES = [16, 32, 48, 64, 256]
 SS = 4                      # 超采样倍数
@@ -25,6 +26,7 @@ BG_WHEEL = (0xE0, 0x7A, 0x1E)   # 橙底 —— 旧滚轮图标
 BG_DIALOG = (0x24, 0xA1, 0x5A)  # 绿底 —— 对话模式
 BG_WATCH = (0x25, 0x63, 0xC7)   # 蓝底 —— 观看模式（比程序图标略深，便于区分）
 BG_CUSTOM = (0x7C, 0x3A, 0xED)  # 紫底 —— 自定义模式
+BG_PRECISE = (0x0E, 0x8F, 0x86)  # 青底 —— 精准鼠标模式（与观看的蓝、对话的绿都拉得开）
 FG = (0xFF, 0xFF, 0xFF)     # 白色前景
 
 
@@ -111,6 +113,25 @@ def eye_alpha(x, y):
     if outer and not inner:
         return True
     return (x - 0.5) ** 2 + (y - 0.5) ** 2 <= 0.105 ** 2
+
+
+def crosshair_alpha(x, y):
+    """准星（圆环 + 中心点 + 四向刻度），用于「精准鼠标模式」图标。
+
+    刻度与圆环之间断开一小段、中心点也不与刻度相连 —— 连起来在 16px 上会
+    糊成一个实心圆点，看不出是准星。
+    """
+    d = math.hypot(x - 0.5, y - 0.5)
+    if 0.235 <= d <= 0.305:
+        return True                                  # 圆环
+    if d <= 0.075:
+        return True                                  # 中心点
+    arm, near = 0.038, 0.135                     # 刻度半宽 / 内端离中心多远
+    if abs(x - 0.5) <= arm and near <= abs(y - 0.5) <= 0.225:
+        return True                                  # 上下刻度
+    if abs(y - 0.5) <= arm and near <= abs(x - 0.5) <= 0.225:
+        return True                                  # 左右刻度
+    return False
 
 
 def person_alpha(x, y):
@@ -256,6 +277,9 @@ def main():
     print("自定义页 2 图标（半身人形 + 2，紫）")
     build(OUT_CUSTOM2_ICO, BG_CUSTOM, person_alpha,
           OUT_PNG.replace("preview", "preview-custom2"), make_badge(2))
+    print("精准鼠标模式图标（准星，青）")
+    build(OUT_PRECISE_ICO, BG_PRECISE, crosshair_alpha,
+          OUT_PNG.replace("preview", "preview-precise"))
     print("旧滚轮图标（上下箭头，橙）—— 已不用，保留生成")
     build(OUT_WHEEL_ICO, BG_WHEEL, arrows_alpha, OUT_PNG.replace("preview", "preview-wheel"))
     return 0

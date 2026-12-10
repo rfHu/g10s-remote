@@ -27,6 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REMOTE = os.path.join(ROOT, "assets", "remote-crop.jpg")
 ICON_DIALOG = os.path.join(ROOT, "app-preview-dialog.png")
 ICON_WATCH = os.path.join(ROOT, "app-preview-watch.png")
+ICON_PRECISE = os.path.join(ROOT, "app-preview-precise.png")
 ICON_CUSTOM1 = os.path.join(ROOT, "app-preview-custom1.png")
 ICON_CUSTOM2 = os.path.join(ROOT, "app-preview-custom2.png")
 WHALE = os.path.join(ROOT, "assets", "whale-chan.png")
@@ -155,6 +156,25 @@ WATCH_RIGHT = [
     ("ring", "OK", "Alt+Tab", "切窗口（飞鼠关时）", "on"),
     ("lamp", "灯泡", "回车", "确认输入框里的内容", "on"),
     ("mic", "麦克风", "Ctrl+Win", "语音输入；大部分窗口点击时会把光标直接置入输入框", "on"),
+    ("volpair", "VOL + / −", "—", "音量加减", "off"),
+    ("mute", "静音", "—", "切换模式，不动音量", "on"),
+]
+
+# 精准鼠标模式：整套鼠标操作集中在遥控器上，用来在沙发/床上点小目标。
+# 手感参数写死在程序里（10%→100% 屏宽/秒，600ms 加速到位），不提供调节入口。
+PRECISE_LEFT = [
+    ("power", "电源", "—", "红外信号，蓝牙连接下无效", "off"),
+    ("play", "播放", "Win+Q", "打开 Windows 搜索", "on"),
+    ("ret", "返回", "鼠标中键", "单击中键；按住稍久松开 → 鼠标右键", "on"),
+    ("pgpair", "PgUp / PgDn", "滚轮向上 / 向下", "滚动页面，一格一格滚", "on"),
+    ("lamp", "灯泡", "回车", "确认输入框里的内容", "on"),
+]
+PRECISE_RIGHT = [
+    ("back", "飞鼠开关", "—", "开启后陀螺仪也能直接控鼠标，两种方式可混用", "off"),
+    ("updown", "上 / 下", "鼠标上下移动", "按住持续移动，越按越快，松开即停", "on"),
+    ("dir", "左 / 右", "鼠标左右移动", "同上", "on"),
+    ("ring", "OK", "鼠标左键", "飞鼠关时点一下（飞鼠开时本来就是左键）", "on"),
+    ("mic", "麦克风", "Ctrl+Win", "语音输入，和另外两个模式一致", "on"),
     ("volpair", "VOL + / −", "—", "音量加减", "off"),
     ("mute", "静音", "—", "切换模式，不动音量", "on"),
 ]
@@ -311,8 +331,8 @@ TPL = """<!DOCTYPE html>
                         color:#9aa1a9; cursor:not-allowed; }
 
   /* ---- 模式切换页 ---- */
-  .modes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px;
-           margin:22px auto 0; max-width:980px; }
+  .modes { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:14px;
+           margin:22px auto 0; max-width:1180px; }
   section#p1 > .lead { text-align:center; }
   .mode {
     display:flex; flex-direction:column; align-items:center; text-align:center;
@@ -363,6 +383,7 @@ TPL = """<!DOCTYPE html>
     gap:30px; align-items:stretch; margin-top:24px;
   }
   .stage[data-mode="watch"] { --accent:#2563C7; }
+  .stage[data-mode="precise"] { --accent:#0E8F86; }
   /* 两个自定义页的 data-mode 是 custom1/custom2，用前缀匹配 */
   .stage[data-mode^="custom"] { --accent:#7C3AED; }
   /* 自定义页的图片高度由脚本按两列卡片的上下边界算，这里不给初始高度 */
@@ -694,6 +715,7 @@ TPL = """<!DOCTYPE html>
     <button class="on" data-t="p1">模式切换</button>
     <button data-t="p2">对话模式</button>
     <button data-t="p3">观看模式</button>
+    <button data-t="p3b">精准鼠标模式</button>
     <button data-t="p4" id="navPage1">自定义 1</button>
     <button data-t="p5" id="navPage2">自定义 2</button>
     <button data-t="p6">联系我</button>
@@ -703,7 +725,7 @@ TPL = """<!DOCTYPE html>
 
 <main>
   <section id="p1" class="on">
-    <p class="lead">遥控器有<b>两种固定模式</b>（对话 / 观看）和<b>两个自定义页</b>，同一批按键在不同模式下做不同的事。看托盘图标就知道当前在哪种模式。</p>
+    <p class="lead">遥控器有<b>三种固定模式</b>（对话 / 观看 / 精准鼠标）和<b>两个自定义页</b>，同一批按键在不同模式下做不同的事。看托盘图标就知道当前在哪种模式。</p>
     <div class="modes">
       <div class="mode">
         <img src="{{ICON_DIALOG}}" alt="对话模式图标">
@@ -712,6 +734,10 @@ TPL = """<!DOCTYPE html>
       <div class="mode">
         <img src="{{ICON_WATCH}}" alt="观看模式图标">
         <div><h3>观看模式</h3><p>用来浏览网页、看视频</p></div>
+      </div>
+      <div class="mode">
+        <img src="{{ICON_PRECISE}}" alt="精准鼠标模式图标">
+        <div><h3>精准鼠标模式</h3><p>躺着点小目标：方向键移光标，OK 左键</p></div>
       </div>
       <div class="mode">
         <img src="{{ICON_CUSTOM1}}" alt="自定义页 1 图标" id="modeIcon1">
@@ -771,6 +797,21 @@ TPL = """<!DOCTYPE html>
       <svg class="wires" aria-hidden="true"></svg>
     </div>
     <p class="foot">观看模式只接管上/下（滚轮）、灯泡、PgUp/PgDn、返回键和静音键，其余全部交还系统。</p>
+  </section>
+
+  <section id="p3b">
+    <p class="lead">躺着点小目标用：<b>方向键按住就移动光标</b>，轻点只挪几像素、按住会一路加速；OK 是鼠标左键，返回给中键，长按返回给右键。整套鼠标操作都在遥控器上，不必开飞鼠。</p>
+    <button type="button" class="mode-jump" data-mode="precise">切换至精准鼠标模式</button>
+    <div class="stage" data-mode="precise">
+      <div class="side left">{{CARDS_PRECISE_LEFT}}</div>
+      <div class="remote-frame">
+        <img src="{{REMOTE}}" alt="遥控器">
+        {{ANCHORS}}
+      </div>
+      <div class="side right">{{CARDS_PRECISE_RIGHT}}</div>
+      <svg class="wires" aria-hidden="true"></svg>
+    </div>
+    <p class="foot">移动速度是固定的一档：起步约每秒扫过屏宽的 10%，按住 0.6 秒升到 100%。四颗方向键都能按住连发，两颗一起按走斜线。</p>
   </section>
 
   {{CUSTOM_SECTIONS}}
@@ -1072,6 +1113,7 @@ window.G10S_DEFAULT_ICONS = [{{ICON_CUSTOM1_JS}}, {{ICON_CUSTOM2_JS}}];
   function modeLabel(mode) {
     if (mode === 'edit') return '对话模式';
     if (mode === 'watch') return '观看模式';
+    if (mode === 'precise') return '精准鼠标模式';
     var m = /^custom([0-9])$/.exec(mode);
     return m ? pageNames[Number(m[1]) - 1] : mode;
   }
@@ -2155,6 +2197,7 @@ CUSTOM_SECTION_TPL = """  <section id="p%(sec)d">
           <option value="page">另一页「自定义 %(other)d」</option>
           <option value="edit">对话模式</option>
           <option value="watch">观看模式</option>
+          <option value="precise">精准鼠标模式</option>
         </select>
         <button type="button" id="copyPage%(n)d" title="把选中的来源整页复制过来（会覆盖本页设置，可撤销）">复制到本页</button>
       </span>
@@ -2202,6 +2245,7 @@ def main():
             .replace("{{CHANGELOG}}", build_changelog())
             .replace("{{ICON_DIALOG}}", data_uri(ICON_DIALOG, "image/png"))
             .replace("{{ICON_WATCH}}", data_uri(ICON_WATCH, "image/png"))
+            .replace("{{ICON_PRECISE}}", data_uri(ICON_PRECISE, "image/png"))
             .replace("{{PAGE_COUNT}}", "2")
             .replace("{{PLATFORM}}", custom_mode.PLATFORM_NAME)
             # 两个页面的整段 HTML 必须先注入：里面还带着 {{ICON_CUSTOMn}} / {{REMOTE}}
@@ -2222,6 +2266,8 @@ def main():
             .replace("{{CARDS_DIALOG_LEFT}}", build_cards(DIALOG_LEFT))
             .replace("{{CARDS_DIALOG_RIGHT}}", build_cards(DIALOG_RIGHT))
             .replace("{{CARDS_WATCH_LEFT}}", build_cards(WATCH_LEFT))
+            .replace("{{CARDS_PRECISE_LEFT}}", build_cards(PRECISE_LEFT))
+            .replace("{{CARDS_PRECISE_RIGHT}}", build_cards(PRECISE_RIGHT))
             .replace("{{CARDS_WATCH_RIGHT}}", build_cards(WATCH_RIGHT))
             .replace("{{ANCHORS}}", build_anchors()))
     with open(OUT, "w", encoding="utf-8") as f:
