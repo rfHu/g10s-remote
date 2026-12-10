@@ -156,16 +156,6 @@
   .custom-card .note::placeholder { color:#9aa1a9; }
   .custom-card.readonly .d { color:#9aa1a9; font-size:11.5px; margin-top:6px; }
   .custom-card.readonly .k::after { content:"（不可改）"; color:#9aa1a9; font-weight:400; }
-  /* 鼠标移动的速度行：只在选了「鼠标移动」的卡片上出现，整页共用一份值。
-     正式版里这一行不生成 —— 速度写死在程序里，用户只选方向。 */
-  .ptr-row { margin-top:8px; font-size:11.5px; color:var(--muted); }
-  .ptr-row[hidden] { display:none; }
-  .ptr-row .ptr-k { color:#5b636e; margin-bottom:5px; }
-  .ptr-row .ptr-inline { display:flex; align-items:center; gap:6px; }
-  .ptr-row input { width:58px; margin:0; padding:4px 6px; font:inherit;
-                   font-size:11.5px; border:1px solid var(--line); border-radius:6px;
-                   background:#fff; color:#2b3138; }
-  .ptr-row .ptr-arrow { color:#9aa1a9; }
   /* 来自更新版本的设置：本版本不认识，只保留不执行。标灰 + 一句说明，
      不隐藏 —— 用户得看得见「这里有一条在等升级」，才敢去升级。 */
   .custom-card.future { background:#fbfcfd; border-color:#d6dae0; border-style:dashed; }
@@ -420,7 +410,7 @@
 </head>
 <body>
 <header class="topbar"><div class="topbar-inner">
-  <h1>G10S 遥控器按键说明 <span class="ver">v1.0.0</span></h1>
+  <h1>G10S 遥控器按键说明 <span class="ver">v1.1.0-pre</span></h1>
   <p class="sub">同一批按键在不同模式下做不同的事 · 把鼠标移到卡片上可高亮对应按键</p>
   <nav>
     <button class="on" data-t="p1">模式切换</button>
@@ -682,7 +672,7 @@
       <div class="side right" id="custom1Right" data-gap="20"></div>
       <svg class="wires" aria-hidden="true"></svg>
     </div>
-    <p class="foot">灰色卡片显示出厂默认行为；不可改的按钮也一并列出，标题已注明。未设置的按键在本页保持原生行为。键盘上的键（方向、DEL、灯泡、PgUp/PgDn）按住就会持续执行右侧动作、松手即停；麦克风、OK、播放、返回这几个键遥控器每次只发一条信号，按住不会连发。音量 + / − 是个例外：遥控器同样只发一条，但改建后由程序按 Windows 键盘的重复节奏（延迟与重复速度取自系统设置）替你连发，松手就停。动作类型选「语音输入」时，按一次开始录音、再按一次结束，期间按遥控器上任何其他键都会收尾。音量 + / − 改建后，系统仍会先改音量，程序按住期间把它守住、松手后再校验一次，所以音量条可能闪一下，但最终会回到按下前的值。</p>
+    <p class="foot">灰色卡片显示出厂默认行为；不可改的按钮也一并列出，标题已注明。未设置的按键在本页保持原生行为。键盘上的键（方向、DEL、灯泡、PgUp/PgDn）按住就会持续执行右侧动作、松手即停；麦克风、OK、播放、返回这几个键遥控器每次只发一条信号，按住不会连发。音量 + / − 是个例外：遥控器同样只发一条，但改建后由程序按 Windows 键盘的重复节奏（延迟与重复速度取自系统设置）替你连发，松手就停。动作类型选「鼠标移动」时，按住就持续移动、松手即停，速度固定一档（起步约每秒扫过屏宽 10%，按住 0.6 秒升到 100%），不提供调速。动作类型选「语音输入」时，按一次开始录音、再按一次结束，期间按遥控器上任何其他键都会收尾。音量 + / − 改建后，系统仍会先改音量，程序按住期间把它守住、松手后再校验一次，所以音量条可能闪一下，但最终会回到按下前的值。</p>
   </section>
 
   <section id="p5">
@@ -751,7 +741,7 @@
       <div class="side right" id="custom2Right" data-gap="20"></div>
       <svg class="wires" aria-hidden="true"></svg>
     </div>
-    <p class="foot">灰色卡片显示出厂默认行为；不可改的按钮也一并列出，标题已注明。未设置的按键在本页保持原生行为。键盘上的键（方向、DEL、灯泡、PgUp/PgDn）按住就会持续执行右侧动作、松手即停；麦克风、OK、播放、返回这几个键遥控器每次只发一条信号，按住不会连发。音量 + / − 是个例外：遥控器同样只发一条，但改建后由程序按 Windows 键盘的重复节奏（延迟与重复速度取自系统设置）替你连发，松手就停。动作类型选「语音输入」时，按一次开始录音、再按一次结束，期间按遥控器上任何其他键都会收尾。音量 + / − 改建后，系统仍会先改音量，程序按住期间把它守住、松手后再校验一次，所以音量条可能闪一下，但最终会回到按下前的值。</p>
+    <p class="foot">灰色卡片显示出厂默认行为；不可改的按钮也一并列出，标题已注明。未设置的按键在本页保持原生行为。键盘上的键（方向、DEL、灯泡、PgUp/PgDn）按住就会持续执行右侧动作、松手即停；麦克风、OK、播放、返回这几个键遥控器每次只发一条信号，按住不会连发。音量 + / − 是个例外：遥控器同样只发一条，但改建后由程序按 Windows 键盘的重复节奏（延迟与重复速度取自系统设置）替你连发，松手就停。动作类型选「鼠标移动」时，按住就持续移动、松手即停，速度固定一档（起步约每秒扫过屏宽 10%，按住 0.6 秒升到 100%），不提供调速。动作类型选「语音输入」时，按一次开始录音、再按一次结束，期间按遥控器上任何其他键都会收尾。音量 + / − 改建后，系统仍会先改音量，程序按住期间把它守住、松手后再校验一次，所以音量条可能闪一下，但最终会回到按下前的值。</p>
   </section>
 
 
@@ -1464,8 +1454,6 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
         mouseSel.classList.toggle('active', !!(card.dataset.mouseKind || card.dataset.voice));
         card.classList.toggle('default', !btn.dataset.vk && !card.dataset.mouseKind);
         card.dataset.kind = (btn.dataset.vk || card.dataset.mouseKind) ? 'on' : 'off';
-        var ptrRow = card.querySelector('.ptr-row');
-        if (ptrRow) ptrRow.hidden = card.dataset.mouseKind !== 'move';
         autoSave(i, card.dataset.mouseKind === 'move' ? '已改为鼠标移动，按住即持续移动'
                         : (card.dataset.voice ? '已改为语音输入' : '动作类型已自动保存'));
       });
@@ -1492,34 +1480,10 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
         clearTimeout(noteTimer);
         noteTimer = setTimeout(function () { autoSave(i, '备注已自动保存'); }, 400);
       });
-      // 手感参数：只出现在「鼠标移动」的卡片上，整页共用一份（改一张，其余同步）。
-      // 正式版没有这一行 —— 速度写死在程序里，用户选到的就是调好的那一档。
-      var ptrRow = document.createElement('div');
-      ptrRow.className = 'ptr-row';
-      ptrRow.hidden = card.dataset.mouseKind !== 'move';
-      var ptr = pointerOf(i);
-      // 两行：卡片只有两百多像素宽，一行塞不下单位名
-      ptrRow.innerHTML =
-        '<div class="ptr-k">速度（屏宽%/秒）</div>' +
-        '<div class="ptr-inline">' +
-        '<label>初始 <input type="number" class="ptr-in" data-k="speed" ' +
-        'min="1" max="200" step="1"></label>' +
-        '<span class="ptr-arrow">→</span>' +
-        '<label>最终 <input type="number" class="ptr-in" data-k="speed_max" ' +
-        'min="1" max="200" step="1"></label>' +
-        '</div>';
-      ptrRow.querySelector('[data-k="speed"]').value = ptr.speed;
-      ptrRow.querySelector('[data-k="speed_max"]').value = ptr.speed_max;
-      ptrRow.querySelectorAll('.ptr-in').forEach(function (inp) {
-        inp.addEventListener('change', function () {
-          var v = parseInt(inp.value, 10);
-          if (!v || v < 1) v = 1;
-          if (v > 200) v = 200;
-          inp.value = v;
-          savePointer(i, inp.dataset.k, v);
-        });
-      });
-      actions.appendChild(capRow); actions.appendChild(note); actions.appendChild(ptrRow);
+      // 这里**没有**速度输入框：速度是调好后写死在程序里的，用户只能选方向。
+      // 曾经有「初始 → 最终」两个框给调参用，1.1.0 正式版删掉 —— 少一个可能被填坏的
+      // 数字，也少一条「两页数字不一样」的困惑。
+      actions.appendChild(capRow); actions.appendChild(note);
       card.appendChild(actions);
       if (isFuture) {
         var fnote = document.createElement('div');
@@ -1552,29 +1516,6 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
       (r.side === 'right' ? els.right : els.left).appendChild(card);
     });
     requestAnimationFrame(refresh);
-  }
-
-  // 鼠标移动的手感参数：整页一份，缺省用服务端同一套默认值（10 → 40，屏宽%/秒）。
-  function pointerOf(i) {
-    var p = ((fullCfg && fullCfg.pages && fullCfg.pages[i]) || {}).pointer || {};
-    return { speed: p.speed || 10, speed_max: p.speed_max || 40 };
-  }
-
-  function savePointer(i, key, val) {
-    if (!fullCfg || !fullCfg.pages || !fullCfg.pages[i]) return;
-    var p = pointerOf(i);
-    p[key] = val;
-    if (p.speed_max < p.speed) p.speed_max = p.speed;
-    fullCfg.pages[i].pointer = p;
-    // 同一页的移动卡片共用这一份值：别的卡片上的框立刻跟着变，免得看到两套数字
-    customCardEls(i).forEach(function (c) {
-      if (c.dataset.mouseKind !== 'move') return;
-      var s = c.querySelector('[data-k="speed"]');
-      var m = c.querySelector('[data-k="speed_max"]');
-      if (s) s.value = p.speed;
-      if (m) m.value = p.speed_max;
-    });
-    autoSave(i, '鼠标移动速度已保存');
   }
 
   // 从某一页的 DOM 收集绑定。只返回这一页，另一个页面的数据在合并时保留。
@@ -1639,8 +1580,6 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
     card.dataset.dir = '';
     var sel = card.querySelector('.mouse-sel');
     if (sel) { sel.value = ''; sel.classList.remove('active'); }
-    var ptrRow = card.querySelector('.ptr-row');
-    if (ptrRow) ptrRow.hidden = true;
     card.classList.add('default');
     card.dataset.kind = 'off';
     card.querySelector('.v').textContent = card.dataset.defaultLabel || '';
@@ -1693,8 +1632,6 @@ window.G10S_DEFAULT_ICONS = ["data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQAA
               card.dataset.mouseKind = ''; card.dataset.dir = '';
               var ms = card.querySelector('.mouse-sel');
               if (ms) { ms.value = ''; ms.classList.remove('active'); }
-              var pr = card.querySelector('.ptr-row');
-              if (pr) pr.hidden = true;
             }
             cstatus(i, '已捕获 ' + res.combo.label + '，已自动保存');
             autoSave(i, '已捕获 ' + res.combo.label + '，已自动保存');

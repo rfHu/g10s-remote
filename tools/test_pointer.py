@@ -86,6 +86,9 @@ def main():
     check("最终低于初始时抬到初始", p3["speed_max"] == 60, p3)
     check("整块都不认识 -> None", cm.normalize_pointer({"step": 3}) is None)
     check("不是字典 -> None", cm.normalize_pointer("fast") is None)
+    # 正式版没有调速界面：默认档就是实测调好的那一档，改这个数字等于改所有用户的手感
+    d = cm.POINTER_DEFAULTS
+    check("默认档 = 调好的 10 → 100", (d["speed"], d["speed_max"]) == (10, 100), d)
 
     print("[5] 存进配置：pointer 是认识的页面级字段")
     c2 = cm.normalize_config(cfg2(page({
@@ -134,7 +137,7 @@ def main():
 
     print("[9] 执行层：步长插值（速度是屏宽%/秒，按屏宽换像素）")
     import bridge
-    # 10% -> 40% / 秒，600ms 加速到位；1920 宽时即 192 -> 768 像素/秒
+    # 10% -> 40% / 秒（构造样本，不是默认档），600ms 加速到位；1920 宽时即 192 -> 768 像素/秒
     sp = {"speed": 10, "speed_max": 40, "accel_ms": 600}
     w = 1920
     check("按下瞬间 = 初始速度",
